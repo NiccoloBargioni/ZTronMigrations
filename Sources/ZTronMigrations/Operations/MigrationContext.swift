@@ -108,18 +108,24 @@ public final class MigrationContext {
         try editor.execute(sql, bindings)
     }
 
+    // Django: django.db.migrations.state.StateApps.get_model
+    /// The model a reference names: a historical one, or the declared model of an app without migrations.
     private func historicalModel(_ reference: String) throws -> Model {
         let key = resolveRelation(reference, app: appLabel, model: reference)
-        return try state.model(key.app, key.name)
+        guard let model = state.renderedModel(key) else {
+            // Throws the lookup error, with the name as the caller wrote it.
+            return try state.model(key.app, modelReferenceName(reference))
+        }
+        return model
     }
 
     private func columnName(_ reference: String, _ fieldName: String, _ declaredDatatype: String) throws -> String {
         let model = try historicalModel(reference)
         let fields = model.effectiveFields
-        guard let field = fields[fieldName], field.isConcrete else {
+        // A field without a declared type is not a column: the composite primary key.
+        guard let field = fields[fieldName], let datatype = try state.datatype(of: field, in: model) else {
             throw QueryError.noSuchColumn(name: fieldName, columns: fields.pairs.filter(\.field.isConcrete).map(\.name))
         }
-        let datatype = try state.datatype(of: field, in: model) ?? ""
         let (wanted, actual) = (SQLiteAffinity(declaredDatatype), SQLiteAffinity(datatype))
         guard wanted == actual || wanted == .numeric || actual == .numeric else {
             throw MigrationError.typeMismatch(
