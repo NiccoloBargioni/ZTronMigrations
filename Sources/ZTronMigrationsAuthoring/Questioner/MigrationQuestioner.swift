@@ -8,11 +8,6 @@ import ZTronMigrations
 /// `NonInteractiveQuestioner` (the default) answers the way `makemigrations --no-input` does,
 /// `InteractiveQuestioner` asks on a terminal, and a test conforms a type of its own.
 public protocol MigrationQuestioner: Sendable {
-    /// Whether an app without migrations should get an initial one.
-    ///
-    /// - Parameter app: The label of the app.
-    func askInitial(_ app: String) -> Bool
-
     /// The value existing rows get in a new `NOT NULL` column that declares no default.
     ///
     /// - Parameters:
@@ -37,7 +32,8 @@ public protocol MigrationQuestioner: Sendable {
     ///   - model: The name of the model.
     ///   - old: The name of the field that disappeared.
     ///   - new: The name of the field that appeared.
-    func askRename(_ model: String, from old: String, to new: String) -> Bool
+    ///   - kind: What kind of field it is, for example `CharField`.
+    func askRename(_ model: String, from old: String, to new: String, kind: String) -> Bool
 
     /// Whether a model that disappeared and one that appeared are one model that was renamed.
     ///
@@ -68,4 +64,37 @@ public enum QuestionerDefault: Sendable {
 
     /// Provide nothing. Django: `NOT_PROVIDED`, "ignore for now".
     case notProvided
+}
+
+// Django: the `if not self.dry_run:` guards of InteractiveMigrationQuestioner
+/// What a questioner becomes under `dryRun()`: nobody is asked for a default, because nothing is
+/// written; questions about renames and merges still reach the wrapped questioner.
+package struct DryRunQuestioner: MigrationQuestioner {
+    package let wrapped: any MigrationQuestioner
+
+    package init(_ wrapped: any MigrationQuestioner) {
+        self.wrapped = wrapped
+    }
+
+    package func askNotNullAddition(_ field: String, model: String) -> Binding? {
+        nil
+    }
+
+    package func askNotNullAlteration(_ field: String, model: String) -> QuestionerDefault {
+        .value(nil)
+    }
+
+    package func askRename(_ model: String, from old: String, to new: String, kind: String) -> Bool {
+        wrapped.askRename(model, from: old, to: new, kind: kind)
+    }
+
+    package func askRenameModel(_ app: String, from old: String, to new: String) -> Bool {
+        wrapped.askRenameModel(app, from: old, to: new)
+    }
+
+    package func askMerge(_ app: String) -> Bool {
+        wrapped.askMerge(app)
+    }
+
+    package func askUniqueCallableDefaultAddition(_ field: String, model: String) {}
 }

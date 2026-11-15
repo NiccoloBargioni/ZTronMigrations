@@ -22,7 +22,7 @@ package struct OperationDependency: Hashable, Sendable {
     package var fieldName: String?
     package var kind: Kind
 
-    package init(_ appLabel: String, _ modelName: String, _ fieldName: String? = nil, _ kind: Kind) {
+    package init(_ appLabel: String, _ modelName: String, _ fieldName: String?, _ kind: Kind) {
         self.appLabel = appLabel
         self.modelName = modelName.lowercased()
         self.fieldName = fieldName?.lowercased()
