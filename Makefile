@@ -26,7 +26,7 @@ coverage:
 	@set -e; \
 	CODECOV=$$(dirname "$$(swift test --show-codecov-path)"); \
 	BINARY=$$(find "$$(dirname "$$CODECOV")" -maxdepth 1 -name '*.xctest' | head -1); \
-	if [ -d "$$BINARY" ]; then BINARY=$$(find "$$BINARY/Contents/MacOS" -type f | head -1); fi; \
+	if [ -d "$$BINARY" ]; then BINARY=$$(find "$$BINARY/Contents/MacOS" -maxdepth 1 -type f | head -1); fi; \
 	$(LLVM_COV) report "$$BINARY" -instr-profile "$$CODECOV/default.profdata" \
 		-ignore-filename-regex='(\.build|Tests|ZTronSQLiteSwift)/' | \
 	awk -v total=$(COVERAGE_TOTAL_MIN) -v file=$(COVERAGE_FILE_MIN) ' \
