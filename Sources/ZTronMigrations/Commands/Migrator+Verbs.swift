@@ -1,13 +1,8 @@
 import SQLite
 
 // The verbs of a migrator: what Django's `migrate`, `showmigrations` and `sqlmigrate` commands do.
-// The bodies are provided by the executor work package; until then every verb reports that.
 
 extension Migrator {
-    private var pending: MigrationError {
-        .notSupported("This verb is not implemented yet.")
-    }
-
     /// Applies every migration that is not applied yet. Django: `migrate`.
     ///
     /// - Parameter db: The database to migrate. Call outside `Connection.transaction`.
@@ -16,7 +11,7 @@ extension Migrator {
     ///   migration leaves schema, rows and history as they were before it.
     @discardableResult
     public func migrate(_ db: Connection) throws -> [MigrationStep] {
-        throw pending
+        try performMigrate(db, app: nil, name: nil, planOnly: false)
     }
 
     /// Brings one app to a migration, applying or unapplying as needed. Django: `migrate app [name]`.
@@ -30,7 +25,7 @@ extension Migrator {
     /// - Throws: `MigrationError`, or the `SQLite.Result` of a failing statement.
     @discardableResult
     public func migrate(_ db: Connection, _ app: String, to name: String? = nil) throws -> [MigrationStep] {
-        throw pending
+        try performMigrate(db, app: app, name: name, planOnly: false)
     }
 
     /// The steps `migrate(_:)` would run, without running them. Django: `migrate --plan`.
@@ -41,7 +36,7 @@ extension Migrator {
     /// - Returns: The steps, in order.
     /// - Throws: `MigrationError` for inconsistent declarations or history.
     public func plan(_ db: Connection) throws -> [MigrationStep] {
-        throw pending
+        try performMigrate(db, app: nil, name: nil, planOnly: true)
     }
 
     /// The steps `migrate(_:_:to:)` would run, without running them. Django: `migrate app [name] --plan`.
@@ -53,7 +48,7 @@ extension Migrator {
     /// - Returns: The steps, in order.
     /// - Throws: `MigrationError` for inconsistent declarations or history.
     public func plan(_ db: Connection, _ app: String, to name: String? = nil) throws -> [MigrationStep] {
-        throw pending
+        try performMigrate(db, app: app, name: name, planOnly: true)
     }
 
     /// Deletes the history rows of an app's migrations that are no longer registered.
@@ -66,17 +61,17 @@ extension Migrator {
     /// - Throws: `MigrationError.command` when a squash still has to be recorded first.
     @discardableResult
     public func prune(_ db: Connection, _ app: String) throws -> [MigrationKey] {
-        throw pending
+        try performPrune(db, app)
     }
 
-    /// Every registered migration with its applied state, apps in registration order and each app's
-    /// migrations in graph order. The facts behind `showmigrations --list`.
+    /// Every registered migration with its applied state: apps in alphabetical order, as
+    /// `showmigrations --list` shows them, and each app's migrations from oldest to newest.
     ///
     /// - Parameter db: The database to inspect.
     /// - Returns: One status per migration.
     /// - Throws: `MigrationError` for inconsistent declarations.
     public func status(_ db: Connection) throws -> [MigrationStatus] {
-        throw pending
+        try listStatuses(db, []).flatMap(\.statuses)
     }
 
     /// The text of `showmigrations --list`.
@@ -87,7 +82,7 @@ extension Migrator {
     /// - Returns: The listing, one line per migration under a line per app.
     /// - Throws: `MigrationError.command` for an unknown app label.
     public func show(_ db: Connection, _ apps: String...) throws -> String {
-        throw pending
+        try listText(db, apps)
     }
 
     /// The text of `showmigrations --plan`.
@@ -98,7 +93,7 @@ extension Migrator {
     /// - Returns: The plan, one line per migration in the order they would be applied.
     /// - Throws: `MigrationError.command` for an unknown app label.
     public func showPlan(_ db: Connection, _ apps: String...) throws -> String {
-        throw pending
+        try planText(db, apps)
     }
 
     /// The SQL a migration runs, without running it. Django: `sqlmigrate`.
@@ -111,6 +106,6 @@ extension Migrator {
     /// - Returns: The statements, each on its own line, with Django's comment lines.
     /// - Throws: `MigrationError.command` for an unknown or ambiguous migration.
     public func sql(_ db: Connection, _ app: String, _ name: String, backwards: Bool = false) throws -> String {
-        throw pending
+        try sqlText(db, app, name, backwards: backwards)
     }
 }
