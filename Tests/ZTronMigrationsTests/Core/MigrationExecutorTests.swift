@@ -161,6 +161,26 @@ class MigrationExecutorTests: MigrationTestCase {
         XCTAssertFalse(try other.detectSoftApplied(nil, other.loader.getMigration("migrations", "0001_initial")).applied)
     }
 
+    // Django: the swapped-model lookup of detect_soft_applied (ExecutorTests.test_custom_user)
+    func test_detectSoftApplied_looksForTheTableOfTheModelThatStandsIn() throws {
+        let user = Model("User").field("id", .auto()).swappable("AUTH_USER_MODEL")
+        let migrator = Migrator()
+            .app("migrations", Migration("0001_initial").initial().createModel(user))
+            .models("people", Model("Person").field("id", .auto()))
+            .swappable("AUTH_USER_MODEL", "people.Person")
+        let swapped = try executor(migrator)
+        let initial = try swapped.loader.getMigration("migrations", "0001_initial")
+        XCTAssertFalse(try swapped.detectSoftApplied(nil, initial).applied)
+        try db.execute("CREATE TABLE \"people_person\" (\"id\" integer PRIMARY KEY)")
+        XCTAssertTrue(try swapped.detectSoftApplied(nil, initial).applied)
+        // A setting that names a model nobody declared cannot be looked for.
+        let lost = try executor(migrator.swappable("AUTH_USER_MODEL", "people.Nobody"))
+        XCTAssertThrowsError(try lost.detectSoftApplied(nil, initial)) { error in
+            XCTAssertEqual(.invalid("No installed app with label 'people' has a model named 'nobody'."),
+                           error as? MigrationError)
+        }
+    }
+
     // Django: ExecutorTests.test_process_callback
     func test_progress_reportsEveryStep() throws {
         var events = [String]()

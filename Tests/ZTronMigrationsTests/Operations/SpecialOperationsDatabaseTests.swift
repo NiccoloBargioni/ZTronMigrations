@@ -13,9 +13,8 @@ import SQLite
 //     test_run_sql_migrate_nothing_router, ..._foo_router_without_hints, ..._foo_router_with_hints,
 //     test_run_python_migrate_nothing_router, ..._foo_router_without_hints, ..._foo_router_with_hints
 // Not applicable: test_run_python_related_assignment and the model-inheritance part of test_run_python
-// (ORM: they test rendered model classes), test_separate_database_and_state2 (its database operations
-// are CreateModel and DeleteModel, which belong to the model operations; the state bookkeeping it
-// checks is in SeparateDatabaseAndStateTests).
+// (ORM: they test rendered model classes). test_separate_database_and_state2, whose database operations
+// are CreateModel and DeleteModel, is in OperationsIntegrationTests.
 
 /// A database with Django's `Pony` test table, and the state that describes it.
 class PonyTestCase: MigrationTestCase {

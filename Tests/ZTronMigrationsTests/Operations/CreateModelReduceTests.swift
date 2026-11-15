@@ -6,14 +6,9 @@ import SQLite
 // operation on the left. Not ported, with the reason codes of Documentation/Parity.md:
 //   PYTHON  test_none_app_label (the app label is a `String`)
 //   ORM     test_create_alter_model_managers, test_create_model_add_field_not_through_m2m_through
-// Left for the integration of the operations, because they need the `reduce` or `referencesModel`
-// of the field, index, constraint or special operations:
-//   the last case of test_optimize_through_create (AddField and RemoveField between the models),
-//   test_alter_alter_field, test_add_field_rename_field, test_alter_field_rename_field,
-//   test_swapping_fields_names, test_add_field_alter_field, test_add_field_delete_field,
-//   test_alter_field_delete_field, test_rename_index, test_add_rename_index, test_add_remove_index,
-//   test_add_remove_constraint, test_multiple_alter_constraints, test_alter_remove_constraint,
-//   test_add_alter_constraint
+// The cases about field, index and constraint operations alone are in FieldOperationsOptimizerTests,
+// and the ones that mix families (the last case of test_optimize_through_create, the full
+// test_swapping_fields_names) in OperationsIntegrationTests.
 class CreateModelReduceTests: ModelOperationTestCase {
     private let weight = SQLite.Expression<Int>("weight")
 
