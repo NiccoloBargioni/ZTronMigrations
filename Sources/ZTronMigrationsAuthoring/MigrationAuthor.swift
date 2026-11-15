@@ -227,12 +227,7 @@ extension MigrationAuthor {
 
 // MARK: - Verbs
 
-// The bodies are provided by the authoring command work package; until then every verb reports that.
 extension MigrationAuthor {
-    private var pending: MigrationError {
-        .notSupported("This verb is not implemented yet.")
-    }
-
     /// Writes the migrations that bring the registered history up to the declared models.
     /// Django: `makemigrations`.
     ///
@@ -243,7 +238,7 @@ extension MigrationAuthor {
     /// - Throws: `MigrationError.command` for a conflict, an unknown app, or output that does not apply.
     @discardableResult
     public func makeMigrations(checking db: Connection? = nil, _ apps: String...) throws -> [MigrationKey] {
-        throw pending
+        try performMakeMigrations(checking: db, apps)
     }
 
     /// Whether the declared models differ from what the migrations produce. Django: `makemigrations --check`.
@@ -252,7 +247,7 @@ extension MigrationAuthor {
     /// - Returns: `true` when `makeMigrations` would write something.
     /// - Throws: `MigrationError.command` for a conflict or an unknown app.
     public func hasChanges(_ apps: String...) throws -> Bool {
-        throw pending
+        try performHasChanges(apps)
     }
 
     /// Writes one migration that replaces a run of an app's migrations. Django: `squashmigrations`.
@@ -302,6 +297,6 @@ extension MigrationAuthor {
     ///   - databases: Alias to connection; `--database` picks one, `default` otherwise.
     /// - Returns: The exit code: 0 for success, and Django's codes otherwise.
     public func commandLine(_ arguments: [String], databases: [String: Connection]) -> Int32 {
-        2
+        runCommandLine(arguments, databases: databases)
     }
 }

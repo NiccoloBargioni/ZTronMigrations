@@ -47,7 +47,7 @@ extension Migrator {
     }
 
     /// The text of `showmigrations --list`.
-    func listText(_ db: Connection, _ apps: [String]) throws -> String {
+    package func listText(_ db: Connection, _ apps: [String]) throws -> String {
         var lines = [String]()
         for (app, statuses) in try listStatuses(db, apps) {
             lines.append(app)
@@ -78,7 +78,7 @@ extension Migrator {
     // Django: django.core.management.commands.showmigrations.Command.show_plan
     /// The text of `showmigrations --plan`: all known migrations, or those the named apps need, in
     /// the order they will be applied.
-    func planText(_ db: Connection, _ apps: [String]) throws -> String {
+    package func planText(_ db: Connection, _ apps: [String]) throws -> String {
         // Load migrations from disk/DB.
         let loader = try MigrationLoader(self, connection: db)
         let graph = loader.graph
