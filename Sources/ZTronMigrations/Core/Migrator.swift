@@ -51,6 +51,14 @@ public struct Migrator: Sendable {
     /// The time source for history rows and generated names. Tests replace it.
     package var now: @Sendable () -> Date = { Date() }
 
+    /// Finds the apps whose declared models differ from what their migrations produce, given the
+    /// state the migrations lead to and the declared state.
+    ///
+    /// `migrate` prints Django's "changes that are not yet reflected in a migration" hint with it.
+    /// The autodetector lives in the authoring product, which installs this; without it the hint
+    /// is skipped.
+    package var changeDetector: (@Sendable (_ migrated: ProjectState, _ declared: ProjectState) throws -> [String])?
+
     /// Creates a migrator with no apps.
     public init() {}
 
