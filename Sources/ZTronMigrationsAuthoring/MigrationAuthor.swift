@@ -265,7 +265,10 @@ extension MigrationAuthor {
     /// - Throws: `MigrationError.command` when the migrations cannot be found or squashed.
     @discardableResult
     public func squash(_ app: String, from start: String? = nil, through end: String) throws -> MigrationKey {
-        throw pending
+        guard let key = try performSquash(app, from: start, through: end) else {
+            throw MigrationError.command("Cancelled.")
+        }
+        return key
     }
 
     /// Rewrites a migration with its operations optimized. Django: `optimizemigration`.
@@ -278,15 +281,15 @@ extension MigrationAuthor {
     /// - Throws: `MigrationError.command` when the migration cannot be found.
     @discardableResult
     public func optimize(_ app: String, _ name: String) throws -> Bool {
-        throw pending
+        try performOptimize(app, name)
     }
 
-    /// Applies every registered migration to an in-memory database and unapplies them again, so that
-    /// a unit test catches a migration that does not apply before a device does.
+    /// Applies every registered migration to an in-memory database, so that a unit test catches a
+    /// migration that does not apply before a device does.
     ///
     /// - Throws: The error of the first migration that fails.
     public func rehearse() throws {
-        throw pending
+        try migrator.migrate(Connection())
     }
 
     /// Runs one of Django's commands with Django's arguments: `migrate`, `showmigrations`,

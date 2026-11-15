@@ -32,22 +32,9 @@ public struct MigrationGate<Content: View, Progress: View, Failure: View>: View 
     }
 
     public var body: some View {
-        ZStack {
-            switch runner.phase {
-            case .idle:
-                progress(MigrationProgress())
-            case .migrating(let progress):
-                self.progress(progress)
-            case .finished:
-                content()
-            case .failed(let error):
-                failure(error) { [runner] in
-                    Task { await runner.run() }
-                }
-            }
-        }
-        .task { await runner.run() }
-        .environmentObject(runner)
+        MigrationPhaseView(runner: runner, content: content, progress: progress, failure: failure)
+            .task { await runner.run() }
+            .environmentObject(runner)
     }
 
     /// Replaces the view shown while the migration runs.
@@ -70,6 +57,32 @@ public struct MigrationGate<Content: View, Progress: View, Failure: View>: View 
     ) -> MigrationGate<Content, Progress, NewFailure> {
         MigrationGate<Content, Progress, NewFailure>(migrator, database, content: content, progress: progress,
                                                      failure: view)
+    }
+}
+
+/// Shows what the phase of a runner calls for: progress, the content, or the failure.
+struct MigrationPhaseView<Content: View, Progress: View, Failure: View>: View {
+    @ObservedObject var runner: MigrationRunner
+
+    let content: () -> Content
+    let progress: (MigrationProgress) -> Progress
+    let failure: (any Error, @escaping () -> Void) -> Failure
+
+    var body: some View {
+        ZStack {
+            switch runner.phase {
+            case .idle:
+                progress(MigrationProgress())
+            case .migrating(let progress):
+                self.progress(progress)
+            case .finished:
+                content()
+            case .failed(let error):
+                failure(error) { [runner] in
+                    Task { await runner.run() }
+                }
+            }
+        }
     }
 }
 

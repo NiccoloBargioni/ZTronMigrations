@@ -6,11 +6,7 @@ import ZTronMigrations
 ///
 ///     MigrationList(ZTronSchema.migrator, on: database)
 public struct MigrationList: View {
-    private let migrator: Migrator
-    private let database: any MigrationDatabase
-
-    @State private var statuses = [MigrationStatus]()
-    @State private var failure: String?
+    @StateObject private var model: MigrationListModel
 
     /// Creates the list. It reads the history when it appears and when it is refreshed.
     ///
@@ -18,36 +14,13 @@ public struct MigrationList: View {
     ///   - migrator: The migrator whose migrations are listed.
     ///   - database: Hands out the connection whose history is read.
     public init(_ migrator: Migrator, on database: any MigrationDatabase) {
-        self.migrator = migrator
-        self.database = database
+        _model = StateObject(wrappedValue: MigrationListModel(migrator, on: database))
     }
 
     public var body: some View {
-        List {
-            if let failure {
-                Text(failure)
-                    .foregroundColor(.red)
-            }
-            ForEach(MigrationList.sections(statuses), id: \.app) { section in
-                Section(header: Text(section.app)) {
-                    ForEach(section.statuses) { status in
-                        MigrationRow(status)
-                    }
-                }
-            }
-        }
-        .task { await load() }
-        .refreshable { await load() }
-    }
-
-    private func load() async {
-        do {
-            let migrator = migrator
-            statuses = try await database.withConnection { db in try migrator.status(db) }
-            failure = nil
-        } catch {
-            failure = String(describing: error)
-        }
+        MigrationListContent(model: model)
+            .task { await model.load() }
+            .refreshable { await model.load() }
     }
 
     /// The statuses grouped by app, keeping the order they arrive in.
@@ -61,6 +34,56 @@ public struct MigrationList: View {
             }
         }
         return sections
+    }
+}
+
+/// Reads the statuses a `MigrationList` shows.
+@MainActor
+final class MigrationListModel: ObservableObject {
+    /// Every migration with its applied state, as last read.
+    @Published private(set) var statuses = [MigrationStatus]()
+
+    /// Why the last read failed, if it did.
+    @Published private(set) var failure: String?
+
+    private let migrator: Migrator
+    private let database: any MigrationDatabase
+
+    init(_ migrator: Migrator, on database: any MigrationDatabase) {
+        self.migrator = migrator
+        self.database = database
+    }
+
+    /// Reads the history. A failure keeps the statuses that were read before.
+    func load() async {
+        do {
+            let migrator = migrator
+            statuses = try await database.withConnection { db in try migrator.status(db) }
+            failure = nil
+        } catch {
+            failure = String(describing: error)
+        }
+    }
+}
+
+/// The rows of a `MigrationList`, one section per app.
+struct MigrationListContent: View {
+    @ObservedObject var model: MigrationListModel
+
+    var body: some View {
+        List {
+            if let failure = model.failure {
+                Text(failure)
+                    .foregroundColor(.red)
+            }
+            ForEach(MigrationList.sections(model.statuses), id: \.app) { section in
+                Section(header: Text(section.app)) {
+                    ForEach(section.statuses) { status in
+                        MigrationRow(status)
+                    }
+                }
+            }
+        }
     }
 }
 
