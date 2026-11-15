@@ -260,10 +260,7 @@ extension MigrationAuthor {
     /// - Throws: `MigrationError.command` when the migrations cannot be found or squashed.
     @discardableResult
     public func squash(_ app: String, from start: String? = nil, through end: String) throws -> MigrationKey {
-        guard let key = try performSquash(app, from: start, through: end) else {
-            throw MigrationError.command("Cancelled.")
-        }
-        return key
+        try performSquash(squashCandidates(app, from: start, through: end))
     }
 
     /// Rewrites a migration with its operations optimized. Django: `optimizemigration`.

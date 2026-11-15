@@ -124,6 +124,24 @@ class MigrationFilesTests: XCTestCase {
         TerminalPrompt().write("")
     }
 
+    func test_terminalPrompt_readsLinesAndWritesText() throws {
+        let typed = Pipe()
+        let shown = Pipe()
+        let prompt = TerminalPrompt(input: typed.fileHandleForReading, output: shown.fileHandleForWriting)
+        typed.fileHandleForWriting.write(Data("yes\r\n\n".utf8) + Data([0xFF, 0x0A]) + Data("last".utf8))
+        try typed.fileHandleForWriting.close()
+        XCTAssertEqual("yes", prompt.readLine())
+        XCTAssertEqual("", prompt.readLine())
+        // A line that is not text reads as an empty one.
+        XCTAssertEqual("", prompt.readLine())
+        // The last line needs no line ending, and after it the input is over.
+        XCTAssertEqual("last", prompt.readLine())
+        XCTAssertNil(prompt.readLine())
+        prompt.write("Select an option: ")
+        try shown.fileHandleForWriting.close()
+        XCTAssertEqual("Select an option: ", String(bytes: shown.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
+    }
+
     func test_fieldKind_namesDjangosClasses() {
         let names: [(Field, String)] = [
             (Field(String.self), "Field"), (Field(sql: "x"), "Field"), (.auto(), "AutoField"),

@@ -87,7 +87,7 @@ extension Migration {
     /// - Parameter name: The name of the migration.
     /// - Returns: A copy of the migration.
     public func after(_ name: String) -> Migration {
-        after("", name)
+        after(appLabel, name)
     }
 
     /// Requires a migration of another app to be applied first.
@@ -123,7 +123,7 @@ extension Migration {
     /// - Parameter names: The names of the replaced migrations.
     /// - Returns: A copy of the migration.
     public func replacing(_ names: String...) -> Migration {
-        with { $0.replaces.append(contentsOf: names.map { MigrationKey("", $0) }) }
+        with { $0.replaces.append(contentsOf: names.map { MigrationKey(appLabel, $0) }) }
     }
 
     /// Declares that this migration squashes a migration of another app.

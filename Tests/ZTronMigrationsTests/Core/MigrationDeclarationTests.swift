@@ -67,6 +67,12 @@ class MigrationDeclarationTests: XCTestCase {
         XCTAssertEqual([MigrationKey("ztron", "0001_a")], migration.replaces)
     }
 
+    func test_bound_migrationsReferToTheirOwnAppFromThenOn() {
+        let migration = Migration("0003_y").bound(to: "ztron").after("0002_x").replacing("0001_b")
+        XCTAssertEqual([.migration(MigrationKey("ztron", "0002_x"))], migration.dependencies)
+        XCTAssertEqual([MigrationKey("ztron", "0001_b")], migration.replaces)
+    }
+
     func test_migration_equalityIsOnAppAndName() {
         let first = Migration("0001").bound(to: "a").appending(Marker(label: "x"))
         XCTAssertEqual(first, Migration("0001").bound(to: "a"))
