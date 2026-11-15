@@ -193,8 +193,21 @@ class RunSQLTests: MigrationTestCase {
                      try RunSQL(sql: .script("SELECT 1"), stateOperations: [StubInvalid()]).validate())
     }
 
+    func test_validate_takesSQLWithBindingsOneStatementAtATime() {
+        let two = SQLStatement("UPDATE t SET a = ?; UPDATE t SET b = ?", [1, 2])
+        XCTAssertNoThrow(try RunSQL(sql: .script("SELECT 1; SELECT 2"), reverseSQL: .noop).validate())
+        XCTAssertNoThrow(try RunSQL(sql: .statements([SQLStatement("SELECT ?;", [1]), SQLStatement("", [])])).validate())
+        assertThrows("You can only execute one statement at a time: UPDATE t SET a = ?; UPDATE t SET b = ?",
+                     try RunSQL(sql: .statements([two])).validate())
+        assertThrows("You can only execute one statement at a time: UPDATE t SET a = ?; UPDATE t SET b = ?",
+                     try RunSQL(sql: .noop, reverseSQL: .statements([two])).validate())
+    }
+
     func test_description_isDjangosReprOfThePositionalForm() {
+        struct Strange: Binding {}
         XCTAssertEqual("<RunSQL 'DROP TABLE x'>", RunSQL(sql: .script("DROP TABLE x")).description)
+        XCTAssertEqual("<RunSQL [('SELECT ?', [?])]>",
+                       RunSQL(sql: .statements([SQLStatement("SELECT ?", [Strange()])])).description)
         XCTAssertEqual("<RunSQL \"SELECT 'a'\" reverse_sql=''>",
                        RunSQL(sql: .script("SELECT 'a'"), reverseSQL: .noop).description)
         XCTAssertEqual(
@@ -204,6 +217,30 @@ class RunSQLTests: MigrationTestCase {
                    reverseSQL: .script("B"), stateOperations: [Probe(label: "a")], hints: ["foo": "1", "bar": "2"],
                    elidable: true).description
         )
+    }
+}
+
+// Ported from Django 6.1.3, tests/migrations/test_optimizer.py: test_optimize_elidable_operation,
+// with the elidable operations Django's own squashes contain, RunSQL and RunPython, around
+// operations that reduce with nothing.
+class ElidableOptimizerTests: XCTestCase {
+    func test_optimize_dropsElidableOperations() {
+        let elidableSQL = RunSQL(sql: .script("UPDATE t SET a = 1"), reverseSQL: .noop, elidable: true)
+        let elidableCode = RunSwift(code: MigrationCode("Backfill.ponies") { _ in }, reverseCode: .noop, elidable: true)
+        let first = Probe(label: "first")
+        let second = Probe(label: "second")
+        let optimized = MigrationOptimizer.optimize([elidableSQL, first, elidableCode, second, elidableSQL], "app")
+        XCTAssertTrue(sameOperations([first, second], optimized), "\(optimized)")
+    }
+
+    func test_optimize_keepsOperationsThatAreNotElidable() {
+        let operations: [any MigrationOperation] = [
+            RunSQL(sql: .script("UPDATE t SET a = 1")),
+            Probe(label: "between"),
+            RunSwift(code: MigrationCode("Backfill.ponies") { _ in }),
+            SeparateDatabaseAndState(databaseOperations: [RunSQL(sql: .script("SELECT 1"), elidable: true)])
+        ]
+        XCTAssertTrue(sameOperations(operations, MigrationOptimizer.optimize(operations, "app")))
     }
 }
 

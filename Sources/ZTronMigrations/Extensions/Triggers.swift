@@ -46,14 +46,15 @@ package struct CreateTrigger: MigrationOperation, Equatable {
         try state.addTrigger(trigger(appLabel))
     }
 
+    /// Executes the statement as it is, then makes sure it created the trigger it was declared as.
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("CreateTrigger")
+        try trigger(appLabel).create(editor, in: to)
     }
 
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("CreateTrigger")
+        try trigger(appLabel).drop(editor, in: from)
     }
 
     package func describe() -> String {
@@ -102,14 +103,23 @@ package struct DeleteTrigger: MigrationOperation, Equatable {
         try state.removeTrigger(appLabel, name)
     }
 
-    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
-                                  to: ProjectState) throws {
-        throw pendingOperation("DeleteTrigger")
+    /// The trigger as the given state has it.
+    private func trigger(_ appLabel: String, in state: ProjectState) throws -> TriggerState {
+        guard let trigger = state.trigger(appLabel, name) else {
+            throw MigrationError.invalid("App '\(appLabel)' has no trigger named '\(name)'.")
+        }
+        return trigger
     }
 
+    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
+                                  to: ProjectState) throws {
+        try trigger(appLabel, in: from).drop(editor, in: from)
+    }
+
+    /// Creates the trigger again from the statement the state before the deletion has.
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("DeleteTrigger")
+        try trigger(appLabel, in: to).create(editor, in: to)
     }
 
     package func describe() -> String {
@@ -118,5 +128,37 @@ package struct DeleteTrigger: MigrationOperation, Equatable {
 
     package var migrationNameFragment: String? {
         "delete_\(name.lowercased())"
+    }
+}
+
+// MARK: - Database
+
+extension TriggerState {
+    /// Whether the trigger belongs on the editor's database: where the model it is on is migrated.
+    /// A trigger on a model the state does not know is decided by the routers alone.
+    private func isMigrated(by editor: SchemaEditor, in state: ProjectState) -> Bool {
+        guard let model = state.renderedModel(resolveRelation(model, app: app, model: model)) else {
+            return editor.routing.allowMigrate(app: app)
+        }
+        return editor.routing.allowMigrateModel(model)
+    }
+
+    /// Executes the trigger's statement and checks what it created.
+    fileprivate func create(_ editor: SchemaEditor, in state: ProjectState) throws {
+        guard isMigrated(by: editor, in: state) else {
+            return
+        }
+        try editor.execute(sql)
+        try editor.requireObject("trigger", name)
+    }
+
+    /// Drops the trigger with the statement the fork builds.
+    fileprivate func drop(_ editor: SchemaEditor, in state: ProjectState) throws {
+        guard isMigrated(by: editor, in: state) else {
+            return
+        }
+        try validateSchemaObjectName("trigger", name)
+        // The table only contributes its database to the statement, and it has none.
+        try editor.execute(Table(name).dropTrigger(name))
     }
 }

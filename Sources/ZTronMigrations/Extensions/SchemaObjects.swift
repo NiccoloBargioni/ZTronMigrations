@@ -60,4 +60,28 @@ func validateSchemaObject(_ kind: String, _ name: String, _ sql: String) throws 
             "The statement of \(kind) \(pythonRepr(name)) does not create it: it does not mention that name."
         )
     }
+    // Only the first statement of a text is prepared, so a second one would be dropped without a word.
+    if splitSQLStatements(sql).count != 1 {
+        throw MigrationError.badMigration("The \(kind) \(pythonRepr(name)) must be created by exactly one statement.")
+    }
+}
+
+extension SchemaEditor {
+    /// Makes sure a statement that was executed as it is created what its operation declares.
+    /// Nothing is checked while SQL is only collected, because nothing ran.
+    ///
+    /// - Parameters:
+    ///   - type: `trigger` or `view`, as `sqlite_master` spells it.
+    ///   - name: The name the operation declares.
+    /// - Throws: `MigrationError.badMigration` when the database has no such object.
+    func requireObject(_ type: String, _ name: String) throws {
+        guard !collectSQL else {
+            return
+        }
+        guard try introspection.objectExists(type: type, name: name) else {
+            throw MigrationError.badMigration(
+                "The statement of \(type) \(pythonRepr(name)) ran, but the database has no \(type) of that name."
+            )
+        }
+    }
 }

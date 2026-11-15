@@ -131,6 +131,9 @@ class TriggerOperationsTests: XCTestCase {
                      try CreateTrigger(name: "t", model: "Label", sql: sql).validate())
         assertThrows("The trigger 'forbid_label_on_video' needs the model it is on.",
                      try CreateTrigger(name: "forbid_label_on_video", model: "", sql: sql).validate())
+        assertThrows("The trigger 'forbid_label_on_video' must be created by exactly one statement.",
+                     try CreateTrigger(name: "forbid_label_on_video", model: "Label", sql: sql + "; SELECT 1").validate())
+        XCTAssertNoThrow(try CreateTrigger(name: "forbid_label_on_video", model: "Label", sql: sql + ";").validate())
     }
 }
 
@@ -216,6 +219,8 @@ class ViewOperationsTests: XCTestCase {
         assertThrows("The view 'v' needs the statement that creates it.", try CreateView(name: "v", sql: "").validate())
         assertThrows("The statement of view 'v' does not create it: it does not mention that name.",
                      try CreateView(name: "v", sql: sql).validate())
+        assertThrows("The view 'gallery_summary' must be created by exactly one statement.",
+                     try CreateView(name: "gallery_summary", sql: sql + "; DROP VIEW gallery_summary").validate())
     }
 
     func test_modelReferenceName_dropsTheAppLabel() {

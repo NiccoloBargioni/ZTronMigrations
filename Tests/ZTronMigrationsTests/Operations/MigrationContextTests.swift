@@ -151,7 +151,9 @@ class MigrationContextTests: MigrationTestCase {
     }
 
     func test_noop_doesNothing() throws {
-        try MigrationCode.noop.body(context())
+        let context = context()
+        resetTrace()
+        try MigrationCode.noop.body(context)
         XCTAssertTrue(executed.isEmpty)
     }
 }

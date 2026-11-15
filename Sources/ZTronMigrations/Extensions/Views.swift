@@ -40,14 +40,15 @@ package struct CreateView: MigrationOperation, Equatable {
         try state.addView(view(appLabel))
     }
 
+    /// Executes the statement as it is, then makes sure it created the view it was declared as.
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("CreateView")
+        try view(appLabel).create(editor)
     }
 
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("CreateView")
+        try view(appLabel).drop(editor)
     }
 
     package func describe() -> String {
@@ -96,14 +97,23 @@ package struct DeleteView: MigrationOperation, Equatable {
         try state.removeView(appLabel, name)
     }
 
-    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
-                                  to: ProjectState) throws {
-        throw pendingOperation("DeleteView")
+    /// The view as the given state has it.
+    private func view(_ appLabel: String, in state: ProjectState) throws -> ViewState {
+        guard let view = state.view(appLabel, name) else {
+            throw MigrationError.invalid("App '\(appLabel)' has no view named '\(name)'.")
+        }
+        return view
     }
 
+    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
+                                  to: ProjectState) throws {
+        try view(appLabel, in: from).drop(editor)
+    }
+
+    /// Creates the view again from the statement the state before the deletion has.
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("DeleteView")
+        try view(appLabel, in: to).create(editor)
     }
 
     package func describe() -> String {
@@ -112,5 +122,28 @@ package struct DeleteView: MigrationOperation, Equatable {
 
     package var migrationNameFragment: String? {
         "delete_\(name.lowercased())"
+    }
+}
+
+// MARK: - Database
+
+extension ViewState {
+    /// Executes the view's statement and checks what it created. A view belongs to no model, so the
+    /// routers decide by its app alone.
+    fileprivate func create(_ editor: SchemaEditor) throws {
+        guard editor.routing.allowMigrate(app: app) else {
+            return
+        }
+        try editor.execute(sql)
+        try editor.requireObject("view", name)
+    }
+
+    /// Drops the view with the statement the fork builds.
+    fileprivate func drop(_ editor: SchemaEditor) throws {
+        guard editor.routing.allowMigrate(app: app) else {
+            return
+        }
+        try validateSchemaObjectName("view", name)
+        try editor.execute(View(name).drop())
     }
 }

@@ -58,7 +58,8 @@ private func keywordDescription(_ keywords: [(name: String, value: String)]) -> 
 
 /// A dictionary of hints the way Python's `repr` shows it, in key order.
 private func hintsDescription(_ hints: [String: String]) -> String {
-    "{" + hints.keys.sorted().map { "\(pythonRepr($0)): \(pythonRepr(hints[$0] ?? ""))" }.joined(separator: ", ") + "}"
+    let pairs = hints.sorted { $0.key < $1.key }.map { "\(pythonRepr($0.key)): \(pythonRepr($0.value))" }
+    return "{" + pairs.joined(separator: ", ") + "}"
 }
 
 // MARK: - SeparateDatabaseAndState
@@ -199,10 +200,25 @@ package struct RunSQL: MigrationOperation, Equatable {
         .sql
     }
 
-    /// Runs the checks of the state operations, which Django runs when they are constructed.
+    /// Runs the checks of the state operations, which Django runs when they are constructed, and
+    /// makes sure that SQL with bindings is one statement at a time.
     package func validate() throws {
         for operation in stateOperations {
             try operation.validate()
+        }
+        for case .statements(let statements)? in [sql, reverseSQL] {
+            for statement in statements {
+                try Self.requireOneStatement(statement.sql)
+            }
+        }
+    }
+
+    // Python: sqlite3.ProgrammingError, "You can only execute one statement at a time."
+    /// Refuses a text that holds more than one statement. SQLite prepares only the first statement
+    /// of a text, so with bindings a second one would be dropped without a word.
+    private static func requireOneStatement(_ sql: String) throws {
+        if splitSQLStatements(sql).count > 1 {
+            throw MigrationError.badMigration("You can only execute one statement at a time: \(sql)")
         }
     }
 
@@ -216,16 +232,40 @@ package struct RunSQL: MigrationOperation, Equatable {
     // Django: RunSQL.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RunSQL")
+        if editor.routing.allowMigrate(app: appLabel, hints: hints) {
+            try run(sql, editor)
+        }
     }
 
     // Django: RunSQL.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        guard reverseSQL != nil else {
+        guard let reverseSQL else {
             throw cannotReverse
         }
-        throw pendingOperation("RunSQL")
+        if editor.routing.allowMigrate(app: appLabel, hints: hints) {
+            try run(reverseSQL, editor)
+        }
+    }
+
+    // Django: RunSQL._run_sql
+    /// Sends every statement through the editor, one by one, which is why collected SQL lists them
+    /// one by one. A script is split first and loses its comments; the empty script, `noop`, has no
+    /// statements.
+    private func run(_ script: SQLScript, _ editor: SchemaEditor) throws {
+        switch script {
+        case .statements(let statements):
+            for statement in statements {
+                try Self.requireOneStatement(statement.sql)
+                editor.noteArbitrarySQL()
+                try editor.execute(statement.sql, statement.bindings)
+            }
+        case .script(let text):
+            for statement in splitSQLStatements(text) {
+                editor.noteArbitrarySQL()
+                try editor.execute(statement)
+            }
+        }
     }
 
     // Django: RunSQL.describe
@@ -311,16 +351,31 @@ package struct RunSwift: MigrationOperation, Equatable {
     // Django: RunPython.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RunSwift")
+        if editor.routing.allowMigrate(app: appLabel, hints: hints) {
+            try run(code, appLabel, editor, from)
+        }
     }
 
     // Django: RunPython.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        guard reverseCode != nil else {
+        guard let reverseCode else {
             throw cannotReverse
         }
-        throw pendingOperation("RunSwift")
+        if editor.routing.allowMigrate(app: appLabel, hints: hints) {
+            try run(reverseCode, appLabel, editor, from)
+        }
+    }
+
+    /// Calls the code with the schema as it is where the operation stands. In both directions that is
+    /// the `from` state, as in Django, and since the operation has no state effect it is also the `to`
+    /// state.
+    private func run(_ code: MigrationCode, _ appLabel: String, _ editor: SchemaEditor, _ state: ProjectState) throws {
+        if code != .noop {
+            // The code may change any row, so a foreign key check limited to some tables is not enough.
+            editor.noteArbitrarySQL()
+        }
+        try code.body(MigrationContext(appLabel: appLabel, state: state, editor: editor))
     }
 
     // Django: RunPython.describe
