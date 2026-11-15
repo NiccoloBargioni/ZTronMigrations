@@ -1,10 +1,5 @@
 import SQLite
 
-/// The error a method of an operation throws until the operations work package provides it.
-package func pendingOperation(_ name: String) -> MigrationError {
-    .notSupported("\(name) is not implemented yet.")
-}
-
 /// The SQL of a `RunSQL` operation.
 package enum SQLScript: Equatable, Sendable {
     /// One or more statements as text. It is split, and comments are stripped, when it runs. An empty
