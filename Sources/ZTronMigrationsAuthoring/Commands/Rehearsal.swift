@@ -6,8 +6,10 @@ import ZTronMigrations
 ///
 /// Dependencies come from the client, so an under-declared set can produce an order that does not
 /// apply, which Django's own derivation cannot. The database is built from the state the
-/// migrations start from, with `createModel` and no history replay; operations that run SQL or
-/// Swift code are skipped, because they are about data that is not there.
+/// migrations start from, with `createModel` and no history replay, and from then on it follows
+/// the state: SQL and Swift code are not run, because they are about data that is not there, and
+/// an operation that keeps its own account of the state (`runSQL(state:)`,
+/// `separate(database:state:)`) is applied through that account.
 package enum Rehearsal {
     /// Applies `migrations` to a database that has the tables of `state`.
     ///
@@ -26,18 +28,39 @@ package enum Rehearsal {
             state = try db.schemaEditor(routing: routing) { editor in
                 var current = state
                 for (index, operation) in migration.operations.list.enumerated() {
-                    let before = current
                     do {
-                        try operation.stateForwards(migration.appLabel, &current)
-                        if !(operation is RunSQL || operation is RunSwift) {
-                            try operation.databaseForwards(migration.appLabel, editor, from: before, to: current)
-                        }
+                        try apply(operation, migration.appLabel, editor, &current)
                     } catch {
                         throw failure(error, migration, index, operation)
                     }
                 }
                 return current
             }
+        }
+    }
+
+    /// Applies one operation to the state and to the rehearsal database, which follows the state.
+    private static func apply(_ operation: any MigrationOperation, _ app: String, _ editor: SchemaEditor,
+                              _ state: inout ProjectState) throws {
+        // What the operation says it does to the schema, where that is not what it runs.
+        let account: [any MigrationOperation]?
+        if let operation = operation as? RunSQL {
+            account = operation.stateOperations
+        } else if let operation = operation as? SeparateDatabaseAndState {
+            account = operation.stateOperations
+        } else if operation is RunSwift {
+            account = []
+        } else {
+            account = nil
+        }
+        guard let account else {
+            let before = state
+            try operation.stateForwards(app, &state)
+            try operation.databaseForwards(app, editor, from: before, to: state)
+            return
+        }
+        for operation in account {
+            try apply(operation, app, editor, &state)
         }
     }
 
