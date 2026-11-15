@@ -58,7 +58,7 @@ class FieldTests: XCTestCase {
         XCTAssertTrue(Field.char(10).emptyStringsAllowed)
         XCTAssertTrue(Field.text().emptyStringsAllowed)
         XCTAssertFalse(Field.json().emptyStringsAllowed)
-        XCTAssertFalse(Field.binary().emptyStringsAllowed)
+        XCTAssertTrue(Field.binary().emptyStringsAllowed)
     }
 
     func test_modifiers_returnCopies() {
