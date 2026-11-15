@@ -1,11 +1,140 @@
-// The storage of these operations is fixed; what they do is filled in by the operations work package.
+// MARK: - FieldOperation
+
+// Django: django.db.migrations.operations.fields.FieldOperation
+/// What the four field operations share: the model and the field they are about, and the answers
+/// to the optimizer's questions that follow from them.
+package protocol FieldOperation: MigrationOperation {
+    /// The name of the model, as the migration spells it.
+    var modelName: String { get }
+
+    /// The name of the field the operation is about. For a rename it is the old name, as in Django.
+    var name: String { get }
+
+    /// The field the operation carries; `nil` for a removal and for a rename.
+    var carriedField: Field? { get }
+}
+
+extension FieldOperation {
+    // Django: FieldOperation.model_name_lower
+    package var modelNameLower: String {
+        modelName.lowercased()
+    }
+
+    // Django: FieldOperation.name_lower
+    package var nameLower: String {
+        name.lowercased()
+    }
+
+    // Django: FieldOperation.is_same_model_operation
+    package func isSameModelOperation(_ operation: any FieldOperation) -> Bool {
+        modelNameLower == operation.modelNameLower
+    }
+
+    // Django: FieldOperation.is_same_field_operation
+    package func isSameFieldOperation(_ operation: any FieldOperation) -> Bool {
+        isSameModelOperation(operation) && nameLower == operation.nameLower
+    }
+
+    // Django: FieldOperation.references_model
+    package func referencesModel(_ name: String, _ appLabel: String) -> Bool {
+        let nameLower = name.lowercased()
+        if nameLower == modelNameLower {
+            return true
+        }
+        if let field = carriedField {
+            return fieldReferences(ModelKey(appLabel, modelNameLower), field, ModelKey(appLabel, nameLower))
+        }
+        return false
+    }
+
+    // Django: FieldOperation.references_field
+    package func referencesField(_ modelName: String, _ name: String, _ appLabel: String) -> Bool {
+        let otherModelNameLower = modelName.lowercased()
+        // Check if this operation locally references the field.
+        if otherModelNameLower == modelNameLower {
+            if name == self.name {
+                return true
+            }
+            if let field = carriedField, field.referencesLocally(name) {
+                return true
+            }
+        }
+        // Check if this operation remotely references the field.
+        guard let field = carriedField else {
+            return false
+        }
+        return fieldReferences(ModelKey(appLabel, modelNameLower), field, ModelKey(appLabel, otherModelNameLower), name)
+    }
+
+    // Django: FieldOperation.reduce
+    /// The rule the field operations fall back to: an elidable neighbour gives way, and otherwise the
+    /// optimizer may look past this operation unless the other one refers to its field.
+    package func fieldReduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
+        let reduction = elidableReduction(operation)
+        guard case .blocked = reduction else {
+            return reduction
+        }
+        return operation.referencesField(modelName, name, appLabel) ? .blocked : .optimizeThrough
+    }
+}
+
+extension Model {
+    // Django: `model._meta.get_field(name)` on a rendered model
+    /// The field called `name` as the schema editor sees it, the implicit `id` and `_order` included.
+    func editorField(named name: String) throws -> Field {
+        guard let field = effectiveFields[name] else {
+            throw MigrationError.invalid("\(self.name) has no field named '\(name)'")
+        }
+        return field
+    }
+}
+
+extension Field {
+    // Django: the `from_fields` and `_get_expr_references` tests of FieldOperation.references_field
+    /// Whether the field refers to a field of its own model by name.
+    ///
+    /// A foreign key's `from_fields` is `["self"]` in Django, which the first test reproduces. The
+    /// expression of a generated column is stored as SQL, so it is scanned for the name as an
+    /// identifier. The members of a composite primary key count as well, where Django looks at
+    /// neither `field_names` nor anything else: "if in doubt, return True".
+    func referencesLocally(_ name: String) -> Bool {
+        if relation != nil, name == "self" {
+            return true
+        }
+        if compositeFields?.contains(name) == true {
+            return true
+        }
+        return generatedExpressionMentions(name)
+    }
+
+    /// The SQL fragments the field carries: the expression of a generated column and its `DEFAULT`.
+    var fragments: [SQLFragment] {
+        [generated?.expression, dbDefault?.fragment].compactMap { $0 }
+    }
+}
+
+/// The check registration runs on the SQL fragments an operation carries: one `?` per bound value,
+/// and only as a placeholder, because the fork's DDL compiler traps on anything else.
+enum OperationFragments {
+    static func validate(_ fragments: [SQLFragment], model: String) throws {
+        for fragment in fragments where !fragment.isValid {
+            throw MigrationError.badMigration(
+                "The SQL fragment \(pythonRepr(fragment.template)) of model \(model) must contain exactly one " +
+                    "'?' per bound value, and only as a placeholder."
+            )
+        }
+    }
+}
+
+// MARK: - AddField
 
 // Django: django.db.migrations.operations.fields.AddField
 /// Adds a field to a model.
-package struct AddField: MigrationOperation, Equatable {
+package struct AddField: FieldOperation, Equatable {
     package var modelName: String
     package var name: String
     package var field: Field
+
     /// `false` when the field's default only backfills existing rows and is then dropped.
     package var preserveDefault: Bool
 
@@ -16,8 +145,20 @@ package struct AddField: MigrationOperation, Equatable {
         self.preserveDefault = preserveDefault
     }
 
+    package var carriedField: Field? {
+        field
+    }
+
+    package var category: OperationCategory? {
+        .addition
+    }
+
+    package func validate() throws {
+        try OperationFragments.validate(field.fragments, model: modelName)
+    }
+
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
-        throw pendingOperation("AddField")
+        try state.addField(appLabel, modelNameLower, name, field, preserveDefault: preserveDefault)
     }
 
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
@@ -31,13 +172,37 @@ package struct AddField: MigrationOperation, Equatable {
     }
 
     package func describe() -> String {
-        "AddField"
+        "Add field \(name) to \(modelName)"
+    }
+
+    package var migrationNameFragment: String? {
+        "\(modelNameLower)_\(nameLower)"
+    }
+
+    // Django: AddField.reduce
+    package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
+        if let other = operation as? any FieldOperation, isSameFieldOperation(other) {
+            if let alter = other as? AlterField {
+                return .replace([AddField(modelName: modelName, name: alter.name, field: alter.field,
+                                          preserveDefault: preserveDefault)])
+            }
+            if other is RemoveField {
+                return .replace([])
+            }
+            if let rename = other as? RenameField {
+                return .replace([AddField(modelName: modelName, name: rename.newName, field: field,
+                                          preserveDefault: preserveDefault)])
+            }
+        }
+        return fieldReduce(operation, appLabel)
     }
 }
 
+// MARK: - RemoveField
+
 // Django: django.db.migrations.operations.fields.RemoveField
 /// Removes a field from a model.
-package struct RemoveField: MigrationOperation, Equatable {
+package struct RemoveField: FieldOperation, Equatable {
     package var modelName: String
     package var name: String
 
@@ -46,8 +211,16 @@ package struct RemoveField: MigrationOperation, Equatable {
         self.name = name
     }
 
+    package var carriedField: Field? {
+        nil
+    }
+
+    package var category: OperationCategory? {
+        .removal
+    }
+
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
-        throw pendingOperation("RemoveField")
+        try state.removeField(appLabel, modelNameLower, name)
     }
 
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
@@ -61,16 +234,31 @@ package struct RemoveField: MigrationOperation, Equatable {
     }
 
     package func describe() -> String {
-        "RemoveField"
+        "Remove field \(name) from \(modelName)"
+    }
+
+    package var migrationNameFragment: String? {
+        "remove_\(modelNameLower)_\(nameLower)"
+    }
+
+    // Django: RemoveField.reduce
+    package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
+        if let delete = operation as? DeleteModel, delete.name.lowercased() == modelNameLower {
+            return .replace([operation])
+        }
+        return fieldReduce(operation, appLabel)
     }
 }
 
+// MARK: - AlterField
+
 // Django: django.db.migrations.operations.fields.AlterField
 /// Replaces a field's definition: its type, nullability, uniqueness and so on.
-package struct AlterField: MigrationOperation, Equatable {
+package struct AlterField: FieldOperation, Equatable {
     package var modelName: String
     package var name: String
     package var field: Field
+
     /// `false` when the field's default only backfills existing rows and is then dropped.
     package var preserveDefault: Bool
 
@@ -81,8 +269,20 @@ package struct AlterField: MigrationOperation, Equatable {
         self.preserveDefault = preserveDefault
     }
 
+    package var carriedField: Field? {
+        field
+    }
+
+    package var category: OperationCategory? {
+        .alteration
+    }
+
+    package func validate() throws {
+        try OperationFragments.validate(field.fragments, model: modelName)
+    }
+
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
-        throw pendingOperation("AlterField")
+        try state.alterField(appLabel, modelNameLower, name, field, preserveDefault: preserveDefault)
     }
 
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
@@ -96,13 +296,36 @@ package struct AlterField: MigrationOperation, Equatable {
     }
 
     package func describe() -> String {
-        "AlterField"
+        "Alter field \(name) on \(modelName)"
+    }
+
+    package var migrationNameFragment: String? {
+        "alter_\(modelNameLower)_\(nameLower)"
+    }
+
+    // Django: AlterField.reduce
+    package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
+        if let other = operation as? any FieldOperation, isSameFieldOperation(other) {
+            if other is AlterField || other is RemoveField {
+                return .replace([operation])
+            }
+            if let rename = other as? RenameField, field.dbColumn == nil {
+                return .replace([
+                    operation,
+                    AlterField(modelName: modelName, name: rename.newName, field: field,
+                               preserveDefault: preserveDefault)
+                ])
+            }
+        }
+        return fieldReduce(operation, appLabel)
     }
 }
 
+// MARK: - RenameField
+
 // Django: django.db.migrations.operations.fields.RenameField
 /// Renames a field, and whatever refers to it.
-package struct RenameField: MigrationOperation, Equatable {
+package struct RenameField: FieldOperation, Equatable {
     package var modelName: String
     package var oldName: String
     package var newName: String
@@ -113,8 +336,31 @@ package struct RenameField: MigrationOperation, Equatable {
         self.newName = newName
     }
 
+    /// The old name: Django's `RenameField` hands it to `FieldOperation` as the field's name.
+    package var name: String {
+        oldName
+    }
+
+    package var carriedField: Field? {
+        nil
+    }
+
+    // Django: RenameField.old_name_lower
+    package var oldNameLower: String {
+        oldName.lowercased()
+    }
+
+    // Django: RenameField.new_name_lower
+    package var newNameLower: String {
+        newName.lowercased()
+    }
+
+    package var category: OperationCategory? {
+        .alteration
+    }
+
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
-        throw pendingOperation("RenameField")
+        try state.renameField(appLabel, modelNameLower, oldName, newName)
     }
 
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
@@ -128,6 +374,32 @@ package struct RenameField: MigrationOperation, Equatable {
     }
 
     package func describe() -> String {
-        "RenameField"
+        "Rename field \(oldName) on \(modelName) to \(newName)"
+    }
+
+    package var migrationNameFragment: String? {
+        "rename_\(oldNameLower)_\(modelNameLower)_\(newNameLower)"
+    }
+
+    // Django: RenameField.references_field
+    package func referencesField(_ modelName: String, _ name: String, _ appLabel: String) -> Bool {
+        referencesModel(modelName, appLabel) &&
+            (name.lowercased() == oldNameLower || name.lowercased() == newNameLower)
+    }
+
+    // Django: RenameField.reduce
+    package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
+        if let rename = operation as? RenameField, isSameModelOperation(rename), newNameLower == rename.oldNameLower {
+            return .replace([RenameField(modelName: modelName, oldName: oldName, newName: rename.newName)])
+        }
+        // Skip `FieldOperation.reduce` as we want to run `references_field` against the old and the
+        // new name.
+        let reduction = elidableReduction(operation)
+        guard case .blocked = reduction else {
+            return reduction
+        }
+        let referenced = operation.referencesField(modelName, oldName, appLabel) ||
+            operation.referencesField(modelName, newName, appLabel)
+        return referenced ? .blocked : .optimizeThrough
     }
 }
