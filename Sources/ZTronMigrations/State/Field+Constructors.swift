@@ -131,7 +131,7 @@ extension Field {
 
     /// `BLOB`. Django: `BinaryField`.
     public static func binary() -> Field {
-        Field(kind: .binary, datatype: "BLOB")
+        Field(kind: .binary, datatype: "BLOB").with { $0.emptyStringsAllowed = true }
     }
 
     /// `char(32)`. Django: `UUIDField`.
