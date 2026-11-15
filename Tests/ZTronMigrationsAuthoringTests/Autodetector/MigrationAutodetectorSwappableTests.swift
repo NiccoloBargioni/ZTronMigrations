@@ -28,7 +28,6 @@ class MigrationAutodetectorSwappableTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "testapp", 1)
         XCTAssertEqual((try operation(changes, "testapp", 0, 0) as CreateModel).model.name, "Author")
         assertMigrationDependencies(changes, "testapp", 0, [("__setting__", "AUTH_USER_MODEL")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
     }
 
@@ -41,7 +40,6 @@ class MigrationAutodetectorSwappableTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "testapp", 1)
         XCTAssertEqual((try operation(changes, "testapp", 0, 0) as CreateModel).model.name, "Document")
         assertMigrationDependencies(changes, "testapp", 0, [("__setting__", "AUTH_USER_MODEL")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
     }
 
@@ -103,7 +101,6 @@ class MigrationAutodetectorSwappableTests: AutodetectorTestCase {
         // Right number/type of migrations?
         assertNumberMigrations(changes, "b", 1)
         assertMigrationDependencies(changes, "b", 0, [("__setting__", "AUTH_USER_MODEL")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "b", 0, ["CreateModel"])
     }
 
@@ -127,7 +124,6 @@ class MigrationAutodetectorSwappableTests: AutodetectorTestCase {
         // Right number/type of migrations?
         assertNumberMigrations(changes, "b", 1)
         assertMigrationDependencies(changes, "b", 0, [("a", "auto_1")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "b", 0, ["CreateModel"])
     }
 
@@ -141,7 +137,6 @@ class MigrationAutodetectorSwappableTests: AutodetectorTestCase {
         // Right number/type of migrations?
         assertNumberMigrations(changes, "a", 1)
         assertMigrationDependencies(changes, "a", 0, [])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "a", 0, ["CreateModel"])
     }
 

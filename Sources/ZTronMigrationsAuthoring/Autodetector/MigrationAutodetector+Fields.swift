@@ -34,6 +34,8 @@ extension MigrationAutodetector {
         }
     }
 
+    // Django: the comparison in
+    // django.db.migrations.autodetector.MigrationAutodetector.create_renamed_fields
     /// Whether an old field and a new one are the same field under two names: equal as they are, or
     /// equal once the old one is given its old column name explicitly.
     private func isRename(of oldField: Field, named oldName: String, in oldModel: ModelKey,

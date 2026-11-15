@@ -234,6 +234,29 @@ class MigrationAutodetectorFieldTests: AutodetectorTestCase {
         assertOperationTypes(changes, "testapp", 0, ["AddField", "AddField"])
     }
 
+    /// The question Django asks before it adds a unique field whose default is computed: every
+    /// existing row would get the same value.
+    func test_addedUniqueField_withACallableDefaultIsReported() throws {
+        let token = Field.char(32).unique().default("makeToken") { "token" }
+        let questioner = ScriptedQuestioner()
+        let changes = try getChanges([Fixture.authorEmpty],
+                                     [autodetectorModel("testapp", "Author", ["id": .auto(), "token": token])], questioner)
+        XCTAssertEqual(questioner.questions, ["askUniqueCallableDefaultAddition(token, author)"])
+        assertOperationTypes(changes, "testapp", 0, ["AddField"])
+        let operation: AddField = try operation(changes, "testapp", 0, 0)
+        XCTAssertTrue(operation.preserveDefault)
+        XCTAssertEqual(operation.field, token)
+    }
+
+    /// `_order` stands for the field `order_with_respect_to` names; Django raises a `KeyError` for a
+    /// model that orders by a field it does not have.
+    func test_field_thatAnOrderNamesButTheModelLacksIsReported() {
+        let after = autodetectorModel("testapp", "Author", ["id": .auto(), "_order": .integer()]) {
+            $0.orderWithRespectTo("missing")
+        }
+        assertThrows("testapp.Author has no field named 'missing'", try getChanges([Fixture.authorEmpty], [after]))
+    }
+
     // test_add_composite_pk
     func test_addedCompositePrimaryKey_requestsNoDefault() throws {
         let before = [autodetectorModel("app", "foo", ["id": .auto()])]
@@ -331,11 +354,7 @@ class MigrationAutodetectorRenamedFieldTests: AutodetectorTestCase {
         XCTAssertEqual([first.modelName, first.oldName, first.newName], ["foo", "first", "first_renamed"])
         var second: RenameField = try operation(changes, "app", 0, 1)
         XCTAssertEqual([second.modelName, second.oldName, second.newName], ["foo", "second", "second_renamed"])
-        if Self.operationsReduce {
-            assertOperationTypes(changes, "app", 0, ["RenameField", "RenameField", "AlterUniqueTogether"])
-        } else {
-            assertOperationTypes(changes, "app", 0, ["RenameField", "RenameField", "AlterUniqueTogether", "AlterUniqueTogether"])
-        }
+        assertOperationTypes(changes, "app", 0, ["RenameField", "RenameField", "AlterUniqueTogether"])
         // Case 2: from_fields renames.
         after = [
             autodetectorModel("app", "Foo", ["id": .auto(), "first": .integer(), "second": .integer()]) {

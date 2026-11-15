@@ -207,6 +207,9 @@ extension RelationalDependencies {
         return foreignKeyDependencies(relation.to, key, to)
     }
 
+    // Django: the dependencies of AddConstraint in generate_created_models and in
+    // django.db.migrations.autodetector.MigrationAutodetector.generate_added_constraints
+    /// A foreign key constraint of a model that is being created also waits for the model it points at.
     private func addedConstraint(_ operation: AddConstraint, _ key: ModelKey, _ from: ProjectState,
                                  _ to: ProjectState) -> [OperationDependency] {
         let target = operation.constraint.foreignKey.map { foreignKeyDependencies($0.to, key, to) } ?? []

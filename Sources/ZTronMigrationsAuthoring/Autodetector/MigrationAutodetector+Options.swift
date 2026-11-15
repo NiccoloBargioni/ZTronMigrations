@@ -101,6 +101,8 @@ extension MigrationAutodetector {
         }
     }
 
+    // Django: `old_options` and `new_options` in
+    // django.db.migrations.autodetector.MigrationAutodetector.generate_altered_options
     /// The options of a model that `AlterModelOptions` owns. `managed` is among them only when it
     /// is `false`, as it is in the options of a Django model state only when the model says so.
     private func alterOptions(_ model: Model) -> [String: OptionValue] {

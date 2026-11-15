@@ -570,6 +570,15 @@ Behaviour follows Django 6.1.3 on its `sqlite3` backend. The deliberate differen
     `DEFAULT_AUTO_FIELD` setting, because a different key is simply declared.
   - The interactive questioner asks for a SQL literal where Django asks for a Python expression.
   - `makemigrations` rehearses its output on an in-memory database before writing it.
+  - The autodetector proposes renames in key order and writes the dependencies of a generated
+    migration in key order, where Django's order follows the iteration of a set.
+  - A foreign key repointed to a model that is renamed in the same run is detected as altered.
+    Django compares it with the old field's target and misses the change.
+  - With `inferringDependencies()`, a generated column waits for the new columns of its own table
+    that its SQL mentions. Django reads the fields its expression object refers to and also
+    waits for every relation field added in the run.
+  - `makemigrations` refuses a change of `WITHOUT ROWID` or `STRICT` on an existing table,
+    because no operation expresses it.
   - The history table is `ztron_migrations` by default, and the minimum SQLite is 3.35.0.
   - Not ported, because their only consumer is the ORM: managers, proxy models, implicit
     many-to-many tables, `auto_now`, validation messages.
