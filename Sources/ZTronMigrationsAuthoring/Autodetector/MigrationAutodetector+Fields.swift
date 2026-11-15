@@ -1,4 +1,3 @@
-import SQLite
 import ZTronMigrations
 
 // The generators for fields: renamed, added, removed and altered.

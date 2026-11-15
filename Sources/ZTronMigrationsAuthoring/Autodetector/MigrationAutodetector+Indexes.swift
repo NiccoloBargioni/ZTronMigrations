@@ -5,8 +5,10 @@ import ZTronMigrations
 extension MigrationAutodetector {
     // Django: django.db.migrations.autodetector.MigrationAutodetector.create_altered_indexes
     /// Works out, for every kept model, which indexes were added, removed and renamed.
+    ///
+    /// Django also records the `index_together` values an index replaces
+    /// (`renamed_index_together_values`), for an `AlterIndexTogether` it no longer generates.
     func createAlteredIndexes() throws {
-        renamedIndexTogetherValues = [:]
         for key in keptModelKeys.sorted() {
             let oldModel = try self.oldModel(for: key)
             let newModel = try self.newModel(for: key)
@@ -35,7 +37,6 @@ extension MigrationAutodetector {
                 if candidates.count == 1, let renamedIndex = candidates.first {
                     removeFromAdded.append(renamedIndex)
                     changes.renamed.append((nil, renamedIndex.name, removedValue))
-                    renamedIndexTogetherValues[key, default: []].append(removedValue)
                 }
             }
             // Remove renamed indexes from the lists of added and removed indexes.

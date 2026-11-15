@@ -99,7 +99,6 @@ package final class MigrationAutodetector {
     /// The key of a renamed field to the name it had.
     var renamedFields = [FieldKey: String]()
     var renamedOperations = [RenamedField]()
-    var renamedIndexTogetherValues = [ModelKey: [[String]]]()
 
     var oldModelKeys = Set<ModelKey>()
     var oldUnmanagedKeys = Set<ModelKey>()
@@ -111,6 +110,8 @@ package final class MigrationAutodetector {
     var newFieldKeys = Set<FieldKey>()
 
     // Django: django.db.migrations.autodetector.MigrationAutodetector.__init__
+    /// Creates an autodetector for a pair of states. Nothing is compared until a verb is called.
+    ///
     /// - Parameters:
     ///   - fromState: The state the migrations on disk produce.
     ///   - toState: The state the models declare now.
