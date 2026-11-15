@@ -128,9 +128,11 @@ package final class MigrationAutodetector {
         self.questioner = questioner
         self.declarations = declarations
         self.swappables = swappables
-        let inferred: [any OperationDependencyProvider] = infersDependencies
-            ? [RelationalDependencies(swappables: swappables)] : []
-        self.providers = [DeclaredDependencies(declarations)] + inferred + providers
+        // What a generated column needs of its own table is derived either way; Django's lists have
+        // it in a place of their own, which `RelationalDependencies` keeps.
+        let derived: [any OperationDependencyProvider] = infersDependencies
+            ? [RelationalDependencies(swappables: swappables)] : [GeneratedColumnDependencies()]
+        self.providers = [DeclaredDependencies(declarations)] + derived + providers
         existingApps = Set(fromState.modelKeys.map(\.app))
         renamedFromState = fromState
     }

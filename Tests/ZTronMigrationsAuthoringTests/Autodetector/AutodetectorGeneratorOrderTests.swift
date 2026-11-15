@@ -8,7 +8,8 @@ import SQLite
 /// to its leaf, and no migration depends on another app.
 ///
 /// The first four tests are the rows of the table in design 4.9: the situations inside one app in
-/// which Django needs its sort, and what happens here without a declaration.
+/// which Django needs its sort, and what happens here without a declaration. The second row no
+/// longer goes wrong: what a generated column needs of its own table is always derived.
 class AutodetectorGeneratorOrderTests: AutodetectorTestCase {
     private func autodetector(_ before: [Model], _ after: [Model]) -> MigrationAutodetector {
         MigrationAutodetector(from: makeProjectState(before), to: makeProjectState(after), questioner: ScriptedQuestioner())
@@ -30,9 +31,10 @@ class AutodetectorGeneratorOrderTests: AutodetectorTestCase {
         XCTAssertEqual(createdModels(changes, "testapp"), ["Aardvark", "Author"])
     }
 
-    /// Row 2: the `AddField` of a generated column can precede the column it uses. Django's derivation
-    /// adds the surname first (test_add_field_before_generated_field).
-    func test_generatedColumn_canPrecedeTheColumnItUses() throws {
+    /// Row 2: by name the `AddField` of a generated column would precede the column it uses. No
+    /// declaration could put that right, so the order comes from the column's SQL, as in Django's
+    /// derivation: the surname is added first (test_add_field_before_generated_field).
+    func test_generatedColumn_followsTheColumnItUses() throws {
         let generated = Field.generated(sql("lower(\"name\") || lower(\"surname\")"), as: .char(30), stored: true)
         let initialState = autodetectorModel("testapp", "Author", ["name": .char(20)])
         let updatedState = autodetectorModel("testapp", "Author", [
@@ -41,8 +43,8 @@ class AutodetectorGeneratorOrderTests: AutodetectorTestCase {
         let changes = try autodetector([initialState], [updatedState]).detectChanges()
         assertNumberMigrations(changes, "testapp", 1)
         assertOperationTypes(changes, "testapp", 0, ["AddField", "AddField"])
-        XCTAssertEqual((try operation(changes, "testapp", 0, 0) as AddField).name, "lower_full_name")
-        XCTAssertEqual((try operation(changes, "testapp", 0, 1) as AddField).name, "surname")
+        XCTAssertEqual((try operation(changes, "testapp", 0, 0) as AddField).name, "surname")
+        XCTAssertEqual((try operation(changes, "testapp", 0, 1) as AddField).name, "lower_full_name")
     }
 
     /// Row 3: `RemoveField` precedes `AlterOrderWithRespectTo`. Django's derivation unsets the order

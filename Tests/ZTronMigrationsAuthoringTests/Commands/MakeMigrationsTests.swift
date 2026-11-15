@@ -85,6 +85,38 @@ class MakeMigrationsTests: XCTestCase {
         XCTAssertTrue(index.contains("migration0003ToolStars"), index)
     }
 
+    func test_makeMigrations_addsAGeneratedColumnAfterTheColumnsItUses() throws {
+        let base = SQLite.Expression<Int>("zz_base")
+        // By name the generated column would come first, and a column cannot use one that is not there yet.
+        let grown = ratedTool.field("zz_base", .integer().default(1)).field("aa_double", .generated(base * 2, as: .integer()))
+        XCTAssertEqual([MigrationKey("ztron", "0003_tool_zz_base_tool_aa_double")],
+                       try author(history.models("ztron", grown)).makeMigrations())
+        XCTAssertEqual("""
+            Migrations for 'ztron':
+              ztron/0003_tool_zz_base_tool_aa_double.swift
+                + Add field zz_base to tool
+                + Add field aa_double to tool
+
+            """, output.text)
+    }
+
+    func test_makeMigrations_removesAGeneratedColumnBeforeTheColumnsItUses() throws {
+        let base = SQLite.Expression<Int>("aa_base")
+        let grown = history.app("ztron", Migration("0003_more").after("0002_tool_rating")
+            .addField("Tool", "aa_base", .integer().default(1))
+            .addField("Tool", "zz_double", .generated(base * 2, as: .integer())))
+        // By name the column would go first, and a column that another one uses cannot go.
+        XCTAssertEqual([MigrationKey("ztron", "0004_remove_tool_zz_double_remove_tool_aa_base")],
+                       try author(grown.models("ztron", ratedTool)).makeMigrations())
+        XCTAssertEqual("""
+            Migrations for 'ztron':
+              ztron/0004_remove_tool_zz_double_remove_tool_aa_base.swift
+                - Remove field zz_double from tool
+                - Remove field aa_base from tool
+
+            """, output.text)
+    }
+
     func test_makeMigrations_saysWhenNothingChanged() throws {
         let unchanged = history.models("ztron", ratedTool).models("guides")
         XCTAssertEqual([], try author(unchanged).makeMigrations())

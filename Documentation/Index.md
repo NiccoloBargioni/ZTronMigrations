@@ -549,7 +549,8 @@ author
 ```
 
 Without any of them, operations keep the autodetector's own order, which is enough for the
-common single-app change. Whatever is produced is rehearsed on an in-memory database before
+common single-app change; the order of a generated column and the columns it uses is always
+worked out from its SQL. Whatever is produced is rehearsed on an in-memory database before
 anything is written, and refused if it does not apply.
 
 ### Making Migrations
@@ -725,9 +726,10 @@ Authoring
     migration in key order, where Django's order follows the iteration of a set.
   - A foreign key repointed to a model that is renamed in the same run is detected as altered.
     Django compares it with the old field's target and misses the change.
-  - With `inferringDependencies()`, a generated column waits for the new columns of its own table
-    that its SQL mentions. Django reads the fields its expression object refers to and also
-    waits for every relation field added in the run.
+  - A generated column waits for the new columns of its own table that its SQL mentions, and a
+    column goes after the generated columns that use it, with or without
+    `inferringDependencies()`: no declaration could say so. Django reads the fields its
+    expression object refers to and also waits for every relation field added in the run.
   - `makemigrations` refuses a change of `WITHOUT ROWID` or `STRICT` on an existing table,
     because no operation expresses it.
   - A migration name given with `named(_:)` must be an identifier; the message does not say
