@@ -157,13 +157,14 @@ extension MigrationGraph where Payload == Migration {
     ///   - nodes: The migrations to stop at; `nil` means every leaf, the most current state.
     ///   - atEnd: `false` gives the state before the `nodes` have run.
     ///   - realApps: The apps without migrations, whose models are real rather than historical.
-    package func makeState(nodes: [MigrationKey]? = nil, atEnd: Bool = true,
-                           realApps: Set<String> = []) throws -> ProjectState {
+    ///   - realModels: The declared models of those apps, so that relations into them resolve.
+    package func makeState(nodes: [MigrationKey]? = nil, atEnd: Bool = true, realApps: Set<String> = [],
+                           realModels: [Model] = []) throws -> ProjectState {
         let nodes = nodes ?? leafNodes()
         if nodes.isEmpty {
             return ProjectState()
         }
-        var state = ProjectState(realApps: realApps)
+        var state = ProjectState(realApps: realApps, realModels: realModels)
         for key in try generatePlan(nodes, atEnd: atEnd) {
             guard let migration = self[key] else {
                 // A dummy node has no migration to run, where Python fails on `None.mutate_state`.

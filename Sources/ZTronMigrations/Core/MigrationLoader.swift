@@ -221,6 +221,9 @@ package final class MigrationLoader {
     ///   - nodes: The migrations to stop at; `nil` means every leaf, the most recent state.
     ///   - atEnd: `false` gives the state before `nodes` have run.
     package func projectState(nodes: [MigrationKey]? = nil, atEnd: Bool = true) throws -> ProjectState {
-        try graph.makeState(nodes: nodes, atEnd: atEnd, realApps: unmigratedApps)
+        // The models of apps without migrations are real, not historical: Django reads them from its
+        // app registry, and here the registry is the migrator.
+        let realModels = migrator.apps.filter { $0.migrations == nil }.flatMap(\.models)
+        return try graph.makeState(nodes: nodes, atEnd: atEnd, realApps: unmigratedApps, realModels: realModels)
     }
 }
