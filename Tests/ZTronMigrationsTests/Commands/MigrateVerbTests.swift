@@ -158,6 +158,46 @@ class MigrateVerbTests: MigrationTestCase {
         XCTAssertEqual(["migrations_author", "migrations_book"], try schemaTables())
     }
 
+    // Django: test_commands.MigrateTests.test_migrate_plan, the RunPython and RunSQL lines
+    func test_plan_describesCodeAndSQL() throws {
+        let backfill = MigrationCode("Backfill.names") { _ in }
+        let migrator = Migrator().app(
+            "migrations",
+            Migration("0001_initial")
+                .runSwift(backfill, reverse: .noop)
+                .runSwift(backfill)
+                .runSwift { _ in }
+                .runSQL("CREATE TABLE note (id INTEGER PRIMARY KEY)", reverse: "DROP TABLE note")
+                .runSQL("INSERT INTO note (id)\nVALUES (?)", [1])
+        )
+        let forwards = BufferedOutput()
+        _ = try migrator.output(forwards, verbosity: 0).plan(db)
+        XCTAssertEqual("""
+            Planned operations:
+            migrations.0001_initial
+                Raw Swift operation -> Backfill.names
+                Raw Swift operation -> Backfill.names
+                Raw Swift operation
+                Raw SQL operation -> CREATE TABLE note (id INTEGER PRIMA…
+                Raw SQL operation -> INSERT INTO note (id)VALUES (?)
+
+            """, forwards.text)
+
+        try migrator.migrate(db)
+        let backwards = BufferedOutput()
+        _ = try migrator.output(backwards, verbosity: 0).plan(db, "migrations", to: "zero")
+        XCTAssertEqual("""
+            Planned operations:
+            migrations.0001_initial
+                Raw Swift operation -> MigrationCode.noop
+                Raw Swift operation -> IRREVERSIBLE
+                Raw Swift operation -> IRREVERSIBLE
+                Raw SQL operation -> DROP TABLE note
+                Raw SQL operation -> IRREVERSIBLE
+
+            """, backwards.text)
+    }
+
     // Django: test_commands.MigrateTests.test_migrate (output at verbosity 1 and 2)
     func test_output_printsWhatDjangoPrints() throws {
         let output = BufferedOutput()
@@ -248,6 +288,17 @@ class MigrateVerbTests: MigrationTestCase {
         XCTAssertEqual([], try onlyInitial.output(nothing).prune(db, "migrations"))
         XCTAssertEqual("Pruning migrations:\n  No migrations to prune.\n", nothing.text)
         assertThrows("No installed app with label 'unknown'.", try onlyInitial.prune(db, "unknown"))
+    }
+
+    // Django: test_commands.MigrateTests.test_migrate_partially_applied_squashed_migration
+    func test_migrate_toAPartiallyAppliedSquashGoesToTheLastMigrationItReplaces() throws {
+        try Library.migrator.migrate(db, "migrations", to: "0001_initial")
+        let squashed = Library.migrator.app("migrations", Migration("0001_squashed_0002_second")
+            .replacing("0001_initial", "0002_second")
+            .createModel(Library.author))
+        let steps = try squashed.migrate(db, "migrations", to: "0001_squashed_0002_second")
+        XCTAssertEqual(["Apply migrations.0002_second"], steps.map(\.description))
+        XCTAssertTrue(try history().contains("migrations.0002_second"))
     }
 
     // Django: test_commands.MigrateTests.test_prune_respect_app_label, squashed variant

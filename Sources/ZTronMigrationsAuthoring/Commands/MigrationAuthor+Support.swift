@@ -59,9 +59,10 @@ extension MigrationAuthor {
     /// - Parameters:
     ///   - migration: The migration to write, bound to its app.
     ///   - removed: Names of migrations of the same app whose files are deleted and which leave the list.
+    ///   - added: Names of the other migrations of the same app that are written in the same run.
     /// - Returns: How the written file is shown in messages.
     @discardableResult
-    func store(_ migration: Migration, removing removed: [String] = []) throws -> String {
+    func store(_ migration: Migration, removing removed: [String] = [], alongside added: [String] = []) throws -> String {
         let writer = try writer(for: migration)
         let app = migration.appLabel
         let source = try writer.source()
@@ -71,7 +72,7 @@ extension MigrationAuthor {
                 try store.remove(name + ".swift", app: app)
             }
             let registered = migrator.app(labelled: app)?.migrations?.map(\.name) ?? []
-            let names = Set(registered).subtracting(removed).union([migration.name]).sorted(by: pythonLess)
+            let names = Set(registered).subtracting(removed).union(added).union([migration.name]).sorted(by: pythonLess)
             try store.write(MigrationWriter.index(of: names, extending: writer.namespace, app: app),
                             to: MigrationWriter.indexFileName, app: app)
         }

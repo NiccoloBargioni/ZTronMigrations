@@ -1,0 +1,265 @@
+import XCTest
+import SQLite
+@testable import ZTronMigrations
+@testable import ZTronMigrationsAuthoring
+
+// Ported from Django 6.1.3: the SquashMigrationsTests and OptimizeMigrationTests of
+// tests/migrations/test_commands.py, through the author instead of the command line (the command
+// line has its own in CommandLineTests). Not ported: the tests about `.py` file headers, `black`
+// and manual porting of functions (PYTHON).
+class SquashAndOptimizeTests: XCTestCase {
+    private let tool = Model("Tool").field("name", .char(40))
+    private var files: MemoryFiles!
+    private var output: BufferedOutput!
+
+    override func setUp() {
+        super.setUp()
+        files = MemoryFiles()
+        output = BufferedOutput()
+    }
+
+    /// Three migrations of one app, and one of another that the second depends on.
+    private var history: Migrator {
+        Migrator()
+            .app("people", Migration("0001_initial").initial().createModel(Model("Person").field("name", .char(40))))
+            .app(
+                "ztron",
+                Migration("0001_initial").initial().createModel(tool),
+                Migration("0002_tool_rating").after("0001_initial").after("people", "0001_initial")
+                    .after(swappable: "AUTH_USER_MODEL")
+                    .addField("Tool", "rating", .float().null()),
+                Migration("0003_tool_stars").after("0002_tool_rating").after("people", "0001_initial")
+                    .addField("Tool", "stars", .integer().default(0))
+            )
+            .swappable("AUTH_USER_MODEL", "people.Person")
+    }
+
+    private func author(_ migrator: Migrator, verbosity: Int = 1) -> MigrationAuthor {
+        migrator.authoring().writing("ztron", to: URL(fileURLWithPath: "/unused"), extending: "ZTronSchema")
+            .files(files).output(output, verbosity: verbosity).withoutHeader()
+    }
+
+    private func message(_ body: () throws -> Void, file: StaticString = #filePath, line: UInt = #line) -> String {
+        do {
+            try body()
+            XCTFail("expected an error", file: file, line: line)
+            return ""
+        } catch MigrationError.command(let message, _) {
+            return message
+        } catch {
+            return "\(type(of: error)): \(error)"
+        }
+    }
+
+    // MARK: - Squashing
+
+    // Django: SquashMigrationsTests.test_squashmigrations_squashes, test_squashmigrations_optimizes
+    func test_squash_writesOneOptimizedMigration() throws {
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0003_tool_stars"), try author(history).squash("ztron", through: "0003"))
+        XCTAssertEqual("""
+            Will squash the following migrations:
+             - 0001_initial
+             - 0002_tool_rating
+             - 0003_tool_stars
+            Optimizing...
+              Optimized from 3 operations to 1 operations.
+            Created new squashed migration ztron/0001_squashed_0003_tool_stars.swift
+              You should commit this migration but leave the old ones in place;
+              the new migration will be used for new installs. Once you are sure
+              all instances of the codebase have applied the migrations you squashed,
+              you can delete them.
+
+            """, output.text)
+        let source = try XCTUnwrap(files.read("0001_squashed_0003_tool_stars.swift", app: "ztron"))
+        XCTAssertTrue(source.contains(".replacing(\"0001_initial\", \"0002_tool_rating\", \"0003_tool_stars\")"), source)
+        XCTAssertTrue(source.contains(".initial()"), source)
+        // Every dependency of the first migration, and those on other apps of the rest, once each.
+        XCTAssertEqual(1, source.components(separatedBy: ".after(\"people\", \"0001_initial\")").count - 1, source)
+        XCTAssertEqual(1, source.components(separatedBy: ".after(swappable: \"AUTH_USER_MODEL\")").count - 1, source)
+        XCTAssertFalse(source.contains(".after(\"0001_initial\")"), source)
+        XCTAssertEqual(1, source.components(separatedBy: ".createModel(").count - 1, source)
+        XCTAssertFalse(source.contains(".addField("), source)
+        XCTAssertEqual(["ztron/0001_squashed_0003_tool_stars.swift", "ztron/Migrations.swift"], files.names)
+    }
+
+    // Django: SquashMigrationsTests.test_squashmigrations_doesnt_optimize
+    func test_squash_keepsTheOperationsWithoutOptimizing() throws {
+        try author(history).withoutOptimizing().squash("ztron", through: "0002")
+        XCTAssertTrue(output.text.contains("(Skipping optimization.)\n"), output.text)
+        let source = try XCTUnwrap(files.read("0001_squashed_0002_tool_rating.swift", app: "ztron"))
+        XCTAssertTrue(source.contains(".addField("), source)
+    }
+
+    // Django: SquashMigrationsTests.test_squashed_name_with_start_migration_name, test_squashed_name_without_start_migration_name
+    func test_squash_namesTheResult() throws {
+        let quiet = author(history, verbosity: 0)
+        XCTAssertEqual(MigrationKey("ztron", "0002_tool_rating_squashed_0003_tool_stars"),
+                       try quiet.squash("ztron", from: "0002", through: "0003"))
+        XCTAssertEqual(MigrationKey("ztron", "0002_both"), try quiet.named("both").squash("ztron", from: "0002", through: "0003"))
+        XCTAssertEqual(MigrationKey("ztron", "0001_everything"), try quiet.named("everything").squash("ztron", through: "0003"))
+        // A squash that starts later is not the app's initial migration, and keeps its own start's dependencies.
+        let source = try XCTUnwrap(files.read("0002_both.swift", app: "ztron"))
+        XCTAssertFalse(source.contains(".initial()"), source)
+        XCTAssertTrue(source.contains(".after(\"0001_initial\")"), source)
+        XCTAssertEqual("", output.text)
+    }
+
+    // Django: SquashMigrationsTests.test_squashmigrations_invalid_start, test_squashmigrations_nonexistent_app_label,
+    // test_squashmigrations_app_name_specified_as_label, test_squashed_name_exists
+    func test_squash_refusesWhatItCannotSquash() throws {
+        let quiet = author(history.unmigrated("legacy", Model("Old")), verbosity: 0)
+        XCTAssertEqual(
+            "The migration 'ztron.0003_tool_stars' cannot be found. Maybe it comes after the migration " +
+                "'ztron.0002_tool_rating'?\nHave a look at:\n  showmigrations ztron\nto debug this issue.",
+            message { try quiet.squash("ztron", from: "0003", through: "0002") }
+        )
+        XCTAssertEqual("No installed app with label 'nope'.", message { try quiet.squash("nope", through: "0001") })
+        XCTAssertEqual("App 'legacy' does not have migrations (so squashmigrations on it makes no sense)",
+                       message { try quiet.squash("legacy", through: "0001") })
+        XCTAssertEqual("More than one migration matches '000' in app 'ztron'. Please be more specific.",
+                       message { try quiet.squash("ztron", through: "000") })
+        XCTAssertEqual("Cannot find a migration matching 'zzz' from app 'ztron'.",
+                       message { try quiet.squash("ztron", through: "zzz") })
+        XCTAssertEqual([], files.names)
+        try quiet.squash("ztron", through: "0002")
+        XCTAssertEqual("Migration 0001_squashed_0002_tool_rating already exists. Use a different name.",
+                       message { try quiet.squash("ztron", through: "0002") })
+        XCTAssertEqual("Migration 0001_initial already exists. Use a different name.",
+                       message { try quiet.named("initial").squash("ztron", through: "0002") })
+    }
+
+    func test_squash_needsATypeToExtend() {
+        let nowhere = history.authoring().files(files)
+        XCTAssertEqual("No type to extend with the migrations of app 'ztron'. Name one with writing(_:to:extending:).",
+                       message { try nowhere.squash("ztron", through: "0002") })
+        XCTAssertEqual([], files.names)
+    }
+
+    func test_squash_writesNothingUnderADryRun() throws {
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0002_tool_rating"),
+                       try author(history, verbosity: 0).dryRun().squash("ztron", through: "0002"))
+        XCTAssertEqual([], files.names)
+    }
+
+    func test_squash_rehearsesTheResult() {
+        // The second migration removes a column that was never there, so the squash cannot apply.
+        let broken = Migrator().app(
+            "ztron",
+            Migration("0001_initial").initial().createModel(tool),
+            Migration("0002_broken").after("0001_initial").removeField("Tool", "rating")
+        )
+        let text = message { try author(broken, verbosity: 0).withoutOptimizing().squash("ztron", through: "0002") }
+        XCTAssertTrue(text.hasPrefix("Migration ztron.0001_squashed_0002_broken does not apply: operation 2 " +
+                                     "(Remove field rating from Tool) failed: "), text)
+        XCTAssertTrue(text.hasSuffix(" Nothing was written."), text)
+        XCTAssertEqual([], files.names)
+    }
+
+    // MARK: - Optimizing
+
+    // Django: OptimizeMigrationTests.test_optimizemigration_check, test_no_optimization_possible
+    func test_optimize_rewritesAMigrationInPlace() throws {
+        let verbose = Migrator().app(
+            "ztron",
+            Migration("0001_initial").initial().createModel(tool).addField("Tool", "rating", .float().null())
+        )
+        XCTAssertTrue(try author(verbose).dryRun().optimize("ztron", "0001"))
+        XCTAssertEqual([], files.names)
+        XCTAssertTrue(try author(verbose).optimize("ztron", "0001"))
+        XCTAssertEqual("""
+            Optimizing from 2 operations to 1 operations.
+            Optimizing from 2 operations to 1 operations.
+            Optimized migration ztron/0001_initial.swift
+
+            """, output.text)
+        let source = try XCTUnwrap(files.read("0001_initial.swift", app: "ztron"))
+        XCTAssertFalse(source.contains(".addField("), source)
+        XCTAssertFalse(try author(history, verbosity: 0).optimize("ztron", "0002"))
+    }
+
+    // Django: OptimizeMigrationTests.test_app_without_migrations, test_ambigious_prefix, test_unknown_prefix
+    func test_optimize_refusesWhatItCannotFind() {
+        let quiet = author(history.unmigrated("legacy", Model("Old")), verbosity: 0)
+        XCTAssertEqual("App 'legacy' does not have migrations.", message { try quiet.optimize("legacy", "0001") })
+        XCTAssertEqual("No installed app with label 'nope'.", message { try quiet.optimize("nope", "0001") })
+        XCTAssertEqual("More than one migration matches '000' in app 'ztron'. Please be more specific.",
+                       message { try quiet.optimize("ztron", "000") })
+        XCTAssertEqual("Cannot find a migration matching 'zzz' from app 'ztron'.", message { try quiet.optimize("ztron", "zzz") })
+    }
+
+    // MARK: - Rehearsing
+
+    func test_rehearse_appliesEveryMigrationInMemory() throws {
+        try history.authoring().rehearse()
+        let broken = Migrator().app("ztron", Migration("0001_initial").runSQL("CREATE TABLE"))
+        XCTAssertThrowsError(try broken.authoring().rehearse())
+    }
+}
+
+class RehearsalTests: XCTestCase {
+    private func state(after migrations: Migration...) throws -> ProjectState {
+        try migrations.reduce(ProjectState()) { try $1.mutateState($0) }
+    }
+
+    private let initial = Migration("0001_initial").bound(to: "ztron")
+        .createModel(Model("Tool").field("name", .char(40)).field("size", .integer()).indexTogether("name", "size"))
+        .createTrigger("tool_guard", on: "Tool",
+                       "CREATE TRIGGER \"tool_guard\" BEFORE DELETE ON \"ztron_tool\" BEGIN SELECT 1; END")
+        .createView("tool_names", "CREATE VIEW \"tool_names\" AS SELECT \"name\" FROM \"ztron_tool\"")
+
+    func test_run_buildsTheStateAndSkipsSQLAndCode() throws {
+        struct Unreachable: Error {}
+        let next = Migration("0002_tool_rating").bound(to: "ztron").after("0001_initial")
+            .addField("Tool", "rating", .float().null())
+            .runSQL("this is not SQL")
+            .runSwift { _ in throw Unreachable() }
+        try Rehearsal.run([next], from: state(after: initial))
+        try Rehearsal.run([], from: state(after: initial))
+    }
+
+    func test_run_appliesTheMigrationsInDependencyOrder() throws {
+        let rating = Migration("0002_tool_rating").bound(to: "ztron").after("0001_initial")
+            .addField("Tool", "rating", .float().null())
+        let renamed = Migration("0003_rename").bound(to: "ztron").after("0002_tool_rating")
+            .renameField("Tool", "rating", to: "stars")
+        // Given backwards, they still apply: the second needs the column the first adds.
+        try Rehearsal.run([renamed, rating], from: state(after: initial))
+    }
+
+    func test_run_reportsTheOperationThatFails() throws {
+        let broken = Migration("0002_broken").bound(to: "ztron").removeField("Tool", "rating")
+        XCTAssertThrowsError(try Rehearsal.run([broken], from: state(after: initial))) { error in
+            guard case MigrationError.command(let message, _) = error else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertTrue(message.hasPrefix(
+                "Migration ztron.0002_broken does not apply: operation 1 (Remove field rating from Tool) failed: "
+            ), message)
+        }
+    }
+
+    func test_run_reportsAReferenceThatCannotBeResolved() throws {
+        let orphan = Migration("0002_guide").bound(to: "ztron")
+            .createModel(Model("Guide").field("owner", .foreignKey("people.Person")))
+        XCTAssertThrowsError(try Rehearsal.run([orphan], from: state(after: initial))) { error in
+            guard case MigrationError.unresolvedRelation(let message) = error else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertTrue(message.hasPrefix("Migration ztron.0002_guide does not apply: operation 1 (Create model Guide) failed: "),
+                          message)
+            XCTAssertTrue(message.hasSuffix(" Declare what it depends on with depending(...), or use inferringDependencies()."),
+                          message)
+        }
+    }
+
+    func test_run_refusesMigrationsThatDependOnEachOther() throws {
+        let first = Migration("0002_a").bound(to: "ztron").after("0003_b")
+        let second = Migration("0003_b").bound(to: "ztron").after("0002_a")
+        XCTAssertThrowsError(try Rehearsal.run([first, second], from: ProjectState())) { error in
+            XCTAssertEqual(
+                .circularDependency("The generated migrations depend on each other in a cycle: ztron.0002_a, ztron.0003_b"),
+                error as? MigrationError
+            )
+        }
+    }
+}

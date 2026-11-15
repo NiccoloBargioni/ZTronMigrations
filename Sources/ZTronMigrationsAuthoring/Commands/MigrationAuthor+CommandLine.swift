@@ -18,7 +18,8 @@ extension MigrationAuthor {
         do {
             let command = try CommandLineParser.parse(Array(arguments.dropFirst()))
             let colours: Bool? = command.has("force-color") ? true : (command.has("no-color") ? false : nil)
-            let output = console ?? ConsoleOutput(coloured: colours)
+            // With `--scriptable` the log goes to the error stream, and Django removes that stream's style.
+            let output = console ?? ConsoleOutput(coloured: command.has("scriptable") ? false : colours)
             if command.has("help") {
                 output.write(CommandLineParser.help(command.name), style: .plain, terminator: "")
                 return 0
@@ -66,6 +67,7 @@ extension MigrationAuthor {
     /// hint about unmigrated changes switched on.
     private func commandMigrator(_ command: ParsedCommand, _ output: any MigrationOutput) -> Migrator {
         migrator.databaseAlias(command.values["database"] ?? "default").output(output, verbosity: command.verbosity)
+            .with { $0.changeDetector = changeDetector }
     }
 
     // Django: django.core.management.commands.migrate.Command.handle, the flags
@@ -132,23 +134,45 @@ extension MigrationAuthor {
     // Django: django.core.management.commands.makemigrations.Command.handle, the flags
     private func makeMigrations(_ command: ParsedCommand, _ db: Connection?, _ output: any MigrationOutput,
                                 _ prompt: any PromptIO) throws -> Int32 {
-        var author = commandAuthor(command, output).with {
-            $0.isDryRun = $0.isDryRun || command.has("dry-run")
+        // `--scriptable` diverts log output and input prompts to the error stream, writing only the
+        // paths of generated migration files to the output.
+        let scriptable = command.has("scriptable")
+        let log: any MigrationOutput = scriptable ? DivertedOutput(wrapped: output) : output
+        var author = commandAuthor(command, log).with {
+            // `--check` implies `--dry-run`.
+            $0.isDryRun = $0.isDryRun || command.has("dry-run") || command.has("check")
             $0.merges = $0.merges || command.has("merge")
             $0.isEmpty = $0.isEmpty || command.has("empty")
             $0.updates = $0.updates || command.has("update")
             $0.migrationName = command.values["name"] ?? $0.migrationName
         }
+        let asks = author.questioner == nil && !command.has("no-input")
         if author.questioner == nil {
-            author.questioner = command.has("no-input")
-                ? NonInteractiveQuestioner(output: output)
-                : InteractiveQuestioner(prompt)
+            author.questioner = asks
+                ? InteractiveQuestioner(scriptable ? DivertedPrompt(wrapped: prompt, output: log) : prompt)
+                : NonInteractiveQuestioner(output: log)
         }
-        if command.has("check") {
-            return try author.performHasChanges(command.positionals) ? 1 : 0
+        do {
+            let result = try author.runMakeMigrations(checking: db, command.positionals)
+            // Django prints a path where it describes the migration, and that of a merge migration
+            // where it was written.
+            if scriptable, command.verbosity >= 1, !(author.merges && author.isDryRun) {
+                for key in result.written {
+                    output.write(author.store.location(of: key.name + ".swift", app: key.app), style: .plain,
+                                 terminator: "\n")
+                }
+            }
+            return command.has("check") && result.hasChanges ? 1 : 0
+        } catch MigrationError.command(let message, exitCode: 3) {
+            // Django's questioners end the command themselves: the one that asks nobody logs why
+            // first, the one that asks was told to quit.
+            if !asks, command.verbosity > 0 {
+                log.write(message, style: .plain, terminator: "\n")
+            }
+            return 3
+        } catch MigrationError.command("Cancelled.", exitCode: 1) where asks {
+            return 1
         }
-        _ = try author.performMakeMigrations(checking: db, command.positionals)
-        return 0
     }
 
     // Django: django.core.management.commands.squashmigrations.Command.handle, the flags and the question
@@ -160,18 +184,18 @@ extension MigrationAuthor {
         }
         let positionals = command.positionals
         let start = positionals.count == 3 ? positionals[1] : nil
-        let end = positionals[positionals.count - 1]
-        let confirm: (() -> Bool)? = command.has("no-input") ? nil : {
-            prompt.write("Do you wish to proceed? [y/N] ")
-            while let answer = prompt.readLine()?.prefix(1).lowercased() {
-                if answer == "y" || answer == "n" || answer.isEmpty {
-                    return answer == "y"
-                }
+        let candidates = try author.squashCandidates(positionals[0], from: start, through: positionals[positionals.count - 1])
+        if !command.has("no-input") {
+            var answer: String?
+            repeat {
                 prompt.write("Do you wish to proceed? [y/N] ")
+                answer = prompt.readLine()?.prefix(1).lowercased()
+            } while answer.map { !$0.isEmpty && $0 != "y" && $0 != "n" } ?? false
+            if answer != "y" {
+                return 0
             }
-            return false
         }
-        _ = try author.performSquash(positionals[0], from: start, through: end, confirm: confirm)
+        _ = try author.performSquash(candidates)
         return 0
     }
 
@@ -180,5 +204,28 @@ extension MigrationAuthor {
         let author = commandAuthor(command, output).with { $0.isDryRun = $0.isDryRun || command.has("check") }
         let optimized = try author.performOptimize(command.positionals[0], command.positionals[1])
         return command.has("check") && optimized ? 1 : 0
+    }
+}
+
+/// Sends everything to the error stream. Django: the `log_output` of `makemigrations --scriptable`.
+private struct DivertedOutput: MigrationOutput {
+    let wrapped: any MigrationOutput
+
+    func write(_ text: String, style: OutputStyle, terminator: String) {
+        wrapped.write(text, style: .error, terminator: terminator)
+    }
+}
+
+/// Shows prompts on the error stream. Django: the `prompt_output` of `makemigrations --scriptable`.
+private struct DivertedPrompt: PromptIO {
+    let wrapped: any PromptIO
+    let output: any MigrationOutput
+
+    func write(_ text: String) {
+        output.write(text, style: .error, terminator: "")
+    }
+
+    func readLine() -> String? {
+        wrapped.readLine()
     }
 }

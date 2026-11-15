@@ -10,10 +10,9 @@ import SQLite
 //   test_rename_index, test_add_rename_index, test_add_remove_index, test_add_remove_constraint,
 //   test_multiple_alter_constraints, test_alter_remove_constraint, test_add_alter_constraint
 //
-// test_swapping_fields_names is ported without its CreateModel and RunPython, which belong to other
-// operations; the three renames are what the test is about. Left for integration, because they need
-// the reductions of the model operations: the full test_swapping_fields_names and
-// test_optimize_through_fields.
+// test_swapping_fields_names is ported here without its CreateModel and RunPython, which belong to
+// other operations; the three renames are what the test is about. The full case is in
+// OperationsIntegrationTests, and test_optimize_through_fields in CreateModelReduceTests.
 //
 // Django's constraint cases vary `violation_error_message`, which is ORM validation and not ported;
 // here the constraints differ in their condition instead.
