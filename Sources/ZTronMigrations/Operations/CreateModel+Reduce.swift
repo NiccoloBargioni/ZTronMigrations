@@ -66,8 +66,11 @@ extension CreateModel {
             return [model.field(add.name, add.field)]
         case let alter as AlterField where isOwn(alter.modelName):
             return [model.with { copy in
-                if copy.fields.contains(alter.name) {
+                if let old = copy.fields[alter.name] {
                     copy.fields[alter.name] = alter.field
+                    // A field that moves to another column takes the SQL that mentions it along, as
+                    // `ProjectState.alterField` does. In Django a check names the field, not the column.
+                    copy.renameColumnReferences(old.column(named: alter.name), to: alter.field.column(named: alter.name))
                 }
             }]
         case let remove as RemoveField where isOwn(remove.modelName):
