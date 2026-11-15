@@ -169,6 +169,8 @@ extension ProjectState {
                 throw Self.missingField(appLabel, modelName, name)
             }
             model.fields[name] = field
+            // A field that moves to another column takes the SQL that mentions it along.
+            model.renameColumnReferences(oldField.column(named: name), to: field.column(named: name))
             return oldField
         }
         updateRelations { relations in
@@ -182,8 +184,10 @@ extension ProjectState {
     /// key, `unique_together` and `index_together`, the columns of the model's foreign key constraints,
     /// and the `to` fields of the foreign keys that point at it.
     ///
-    /// As in Django the renamed field moves to the end of the model's fields, and indexes and
-    /// constraints other than foreign keys are left alone.
+    /// As in Django the renamed field moves to the end of the model's fields. Unlike Django, the
+    /// indexes and constraints of the model follow the rename as well, the SQL of checks, conditions
+    /// and generated columns included: SQLite renames the column in all of them, and a state that
+    /// kept the old name would write it back at the next table remake.
     ///
     /// - Throws: `MigrationError.invalid` when the state has no such model or the model no such field.
     package mutating func renameField(_ appLabel: String, _ modelName: String, _ oldName: String,
@@ -263,6 +267,57 @@ extension Model {
         // Fix from_fields to refer to the new field: here, the columns of the foreign key constraints.
         constraints = constraints.map { constraint in
             constraint.withForeignKey { $0.fields = renamed($0.fields) }
+        }
+        // Not in Django: the fields of indexes and unique constraints.
+        indexes = indexes.map { index in
+            var index = index
+            index.fields = index.fields.map { name in
+                name.hasPrefix("-") ? "-" + renamed([String(name.dropFirst())])[0] : renamed([name])[0]
+            }
+            return index
+        }
+        constraints = constraints.map { constraint in
+            guard case .unique(let names, let expressions, let condition) = constraint.kind else {
+                return constraint
+            }
+            return Constraint(name: constraint.name,
+                              kind: .unique(fields: renamed(names), expressions: expressions, condition: condition))
+        }
+        // The column follows the field unless the field names its column.
+        if let field = fields[newName] {
+            renameColumnReferences(field.column(named: oldName), to: field.column(named: newName))
+        }
+    }
+
+    /// Renames a column in the SQL the model carries: checks, the conditions and expressions of
+    /// indexes and unique constraints, and the expressions of generated columns.
+    mutating func renameColumnReferences(_ old: String, to new: String) {
+        guard old != new else {
+            return
+        }
+        constraints = constraints.map { constraint in
+            var constraint = constraint
+            switch constraint.kind {
+            case .check(let condition):
+                constraint.kind = .check(condition.renaming(old, to: new))
+            case .unique(let names, let expressions, let condition):
+                constraint.kind = .unique(fields: names, expressions: expressions.map { $0.renaming(old, to: new) },
+                                          condition: condition?.renaming(old, to: new))
+            case .foreignKey:
+                break
+            }
+            return constraint
+        }
+        indexes = indexes.map { index in
+            var index = index
+            index.expressions = index.expressions.map { $0.renaming(old, to: new) }
+            index.condition = index.condition?.renaming(old, to: new)
+            return index
+        }
+        for (name, field) in fields.pairs {
+            if let generated = field.generated {
+                fields[name] = field.with { $0.generated?.expression = generated.expression.renaming(old, to: new) }
+            }
         }
     }
 }

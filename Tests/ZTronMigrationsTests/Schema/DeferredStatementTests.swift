@@ -126,8 +126,8 @@ class DeferredStatementTests: XCTestCase {
         var renamed = DeferredStatement(table: "t", name: .fixed("i"), expressions: [SQLFragment(price + 5)],
                                         condition: SQLFragment(price > 1))
         renamed.renameColumnReferences("t", "price", "cost")
-        // The condition is plain SQL to Django too, and is left alone.
-        XCTAssertEqual("CREATE INDEX \"i\" ON \"t\" ((\"cost\" + 5)) WHERE (\"price\" > 1)", try renamed.sql())
+        // To Django the condition is text by now and stays as it is; here it follows the column.
+        XCTAssertEqual("CREATE INDEX \"i\" ON \"t\" ((\"cost\" + 5)) WHERE (\"cost\" > 1)", try renamed.sql())
     }
 
     func test_sql_refusesWhatTheBuilderCannotRender() {

@@ -73,6 +73,7 @@ extension SchemaEditor {
             switch constraint.kind {
             case .check(let condition):
                 try Self.requireRenderable(condition)
+                try requireColumns(of: condition, in: fields, of: model, "the check constraint \(pythonRepr(name))")
                 definitions.append { $0.check(condition, name: name) }
             case .unique(let names, _, _):
                 if let statement = try uniqueIndexStatement(model, constraint, in: fields) {

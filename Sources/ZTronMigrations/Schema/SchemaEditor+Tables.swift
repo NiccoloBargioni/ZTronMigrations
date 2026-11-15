@@ -30,6 +30,11 @@ extension SchemaEditor {
         for names in model.uniqueTogether {
             deferredSQL.append(try uniqueStatement(model, names, in: fields))
         }
+        for (name, field) in fields.pairs {
+            if let expression = field.generated?.expression {
+                try requireColumns(of: expression, in: fields, of: model, "the generated column \(pythonRepr(name))")
+            }
+        }
         let columns = try fields.pairs.compactMap { try columnSpec($0.name, $0.field, of: model, in: state) }
         let constraints = try constraintDefinitions(model, fields: fields, in: state)
         let primaryKey = try compositePrimaryKey(model, fields: fields)
