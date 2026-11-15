@@ -66,16 +66,14 @@ public struct InteractiveQuestioner: MigrationQuestioner {
             line(" \(index + 1)) \(choice)")
         }
         prompt.write("Select an option: ")
-        while true {
-            guard let result = prompt.readLine() else {
-                line("\nCancelled.")
-                throw cancelled
-            }
+        while let result = prompt.readLine() {
             if let value = Int(result.trimmingCharacters(in: .whitespaces)), value > 0, value <= choices.count {
                 return value
             }
             prompt.write("Please select a valid option: ")
         }
+        line("\nCancelled.")
+        throw cancelled
     }
 
     // Django: InteractiveMigrationQuestioner._ask_default
@@ -83,12 +81,8 @@ public struct InteractiveQuestioner: MigrationQuestioner {
         line("Please enter the default value as a SQL literal.")
         line("NULL, TRUE, FALSE, CURRENT_TIMESTAMP, CURRENT_DATE and CURRENT_TIME are available.")
         line("Type 'exit' to exit this prompt")
-        while true {
-            prompt.write(">>> ")
-            guard let code = prompt.readLine() else {
-                line("\nCancelled.")
-                throw cancelled
-            }
+        prompt.write(">>> ")
+        while let code = prompt.readLine() {
             if code.isEmpty {
                 line("Please enter a value, or 'exit' (without quotes) to exit.")
             } else if code == "exit" {
@@ -98,7 +92,10 @@ public struct InteractiveQuestioner: MigrationQuestioner {
             } else {
                 line("Not a SQL literal: \(code)")
             }
+            prompt.write(">>> ")
         }
+        line("\nCancelled.")
+        throw cancelled
     }
 
     // Django: InteractiveMigrationQuestioner.ask_not_null_addition
