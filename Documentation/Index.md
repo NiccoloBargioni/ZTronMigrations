@@ -214,7 +214,7 @@ It belongs to the app it is registered under.
 | `.after("guides", "0003_x")` | a dependency on another app; the name may be `__first__` or `__latest__` |
 | `.after(swappable: "AUTH_USER_MODEL")` | `swappable_dependency(settings.AUTH_USER_MODEL)` |
 | `.before("guides", "0004_y")` | `run_before` |
-| `.replacing("0001_initial", "0002_gallery_rating")` | `replaces`, for a squash |
+| `.replacing("0001_initial", "0002_gallery_rating")` | `replaces`, for a squash; `.replacing("0003_x", in: "old")` for a migration of another app |
 | `.initial()` | `initial = True` |
 | `.nonAtomic()` | `atomic = False` |
 
@@ -477,7 +477,6 @@ author
     .depending("ztron", "Label", field: "image", on: "ztron", "VisualMedia")
     .depending("guides", onMigration: "ztron", "0007_gallery_rating")   // a migration dependency
     .inferringDependencies()                                             // Django's derivation from relations
-    .dependencies(MyProvider())                                          // an OperationDependencyProvider
 ```
 
 Without any of them, operations keep the autodetector's own order, which is enough for the
@@ -496,10 +495,11 @@ anything is written, and refused if it does not apply.
 | `author.merging()` | `--merge` |
 | `author.updating()` | `--update` |
 | `author.withoutHeader()` | `--no-header` |
-| `author.checkingHistory(of: db)` | the consistency check `makemigrations` runs against a database |
+| `try author.makeMigrations(checking: db)` | also runs the history consistency check `makemigrations` does against a database |
 | `try author.hasChanges()` | `makemigrations --check` |
 | `author.questioner(_:)` | answers the questions; non-interactive by default, `InteractiveQuestioner()` asks on the terminal |
-| `author.files(_:)` | where files go; the directories given to `writing(_:to:extending:)` by default |
+| `author.files(_:)` | where files go; the directories given to `writing(_:to:extending:)` by default, `MemoryFiles()` in a test |
+| `try author.rehearse()` | applies and unapplies every registered migration on an in-memory database, for a unit test |
 | `author.output(_:verbosity:)` | prints what `manage.py makemigrations` prints |
 
 A migration is written as one Swift file, in the chained form shown above, as an extension of
@@ -514,7 +514,8 @@ try author.squash("ztron", from: "0002", through: "0005")   // squashmigrations 
 try author.optimize("ztron", "0003")                        // optimizemigration ztron 0003
 ```
 
-`author.withoutOptimizing()` is `--no-optimize` and `author.named(_:)` is `--squashed-name`.
+`author.withoutOptimizing()` is `--no-optimize`, `author.named(_:)` is `--squashed-name`, and
+`author.dryRun().optimize(_:_:)` is `optimizemigration --check`.
 
 ### The Command Line
 
@@ -546,7 +547,6 @@ The package meets the outside world through protocols, each with one job.
 | `MigrationRouter` | runtime | the policy that maps models to databases |
 | `OperationChain` | runtime | anything that collects operations (`Migration`, `Operations`) |
 | `MigrationDatabase` | UI | the code that owns the connection and its thread |
-| `OperationDependencyProvider` | authoring | the client's knowledge of what depends on what |
 | `MigrationQuestioner` | authoring | whoever answers the autodetector's questions |
 | `PromptIO` | authoring | the terminal the interactive questioner talks to |
 | `MigrationFiles` | authoring | the file system migrations are written to |
