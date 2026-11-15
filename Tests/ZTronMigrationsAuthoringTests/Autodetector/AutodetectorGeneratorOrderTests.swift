@@ -76,6 +76,15 @@ class AutodetectorGeneratorOrderTests: AutodetectorTestCase {
         assertMigrationDependencies(changes, "testapp", 0, [])
     }
 
+    /// Django makes the `CreateModel` operations of the managed models first and of the unmanaged ones
+    /// second, and puts each in front of the list.
+    func test_newUnmanagedModels_areCreatedInFrontOfTheManagedOnes() throws {
+        let unmanaged = ["Zebra", "Yak"].map { autodetectorModel("testapp", $0, ["id": .auto()]) { $0.unmanaged() } }
+        let changes = try autodetector([], unmanaged + [Fixture.publisher, Fixture.authorEmpty]).detectChanges()
+        assertNumberMigrations(changes, "testapp", 1)
+        XCTAssertEqual(createdModels(changes, "testapp"), ["Yak", "Zebra", "Author", "Publisher"])
+    }
+
     func test_everyApp_getsOneMigrationThatDependsOnNoOtherApp() throws {
         // With Django's derivation these circular foreign keys split the other app in two
         // (test_circular_fk_dependency).

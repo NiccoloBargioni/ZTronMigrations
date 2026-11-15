@@ -177,6 +177,32 @@ class MigrationAutodetectorArrangeTests: AutodetectorTestCase {
         assertMigrationDependencies(changes, "otherapp", 0, [("testapp", "__first__")])
     }
 
+    func test_arrangeForGraph_startsAtOneAfterALeafWithoutANumber() throws {
+        let graph = try graph(MigrationKey("testapp", "custom"))
+        let changes = try autodetector([Fixture.authorEmpty], [Fixture.authorName]).changes(graph: graph)
+        XCTAssertEqual(changes["testapp"]?.map(\.name), ["0001_author_name"])
+        assertMigrationDependencies(changes, "testapp", 0, [("testapp", "custom")])
+    }
+
+    func test_optimizeMigrations_ordersTheDependenciesOfAMigrationByKey() throws {
+        // Django keeps them in a set, whose order changes from run to run.
+        let declarations: [DependencyDeclaration] = [
+            .migration(app: "testapp", needs: MigrationKey("zoo", "0001_initial")),
+            .migration(app: "testapp", needs: MigrationKey("guides", "0007_rating")),
+            .migration(app: "testapp", needs: MigrationKey("guides", "0002_walkthrough")),
+            .migration(app: "testapp", needs: MigrationKey("guides", "0007_rating"))
+        ]
+        let autodetector = MigrationAutodetector(
+            from: makeProjectState([Fixture.customUser]), to: makeProjectState([Fixture.customUser, Fixture.authorWithCustomUser]),
+            questioner: ScriptedQuestioner(), declarations: declarations, infersDependencies: true,
+            swappables: ["AUTH_USER_MODEL": "thirdapp.CustomUser"]
+        )
+        let changes = try autodetector.detectChanges()
+        XCTAssertEqual(changes["testapp"]?.map { dependencies($0) }, [[
+            "(__setting__, AUTH_USER_MODEL)", "(guides, 0002_walkthrough)", "(guides, 0007_rating)", "(zoo, 0001_initial)"
+        ]])
+    }
+
     func test_arrangeForGraph_namesAMigrationWithoutASuggestionAfterTheClock() throws {
         let graph = try graph(MigrationKey("testapp", "0009_last"))
         var changes = Changes()
