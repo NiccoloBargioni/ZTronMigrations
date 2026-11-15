@@ -29,6 +29,10 @@ package protocol AlterTogetherOptionOperation: ModelOptionOperation {
 
     /// The sets of fields as the operation was given them.
     var sets: [[String]] { get }
+
+    /// Has the schema editor replace the indexes behind the option. Django finds the editor's method
+    /// by the option's name: `getattr(schema_editor, "alter_%s" % self.option_name)`.
+    func alterTogether(_ editor: SchemaEditor, _ model: Model, from old: [[String]], to new: [[String]]) throws
 }
 
 extension AlterTogetherOptionOperation {
@@ -76,6 +80,22 @@ extension AlterTogetherOptionOperation {
     package func hasSameValue(as other: Self) -> Bool {
         name == other.name && Set(sets) == Set(other.sets)
     }
+
+    // Django: django.db.migrations.operations.models.AlterTogetherOptionOperation.database_forwards
+    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
+                                  to: ProjectState) throws {
+        let newModel = try to.model(appLabel, name)
+        if editor.routing.allowMigrateModel(newModel) {
+            let oldModel = try from.model(appLabel, name)
+            try alterTogether(editor, newModel, from: oldModel[keyPath: Self.option], to: newModel[keyPath: Self.option])
+        }
+    }
+
+    // Django: django.db.migrations.operations.models.AlterTogetherOptionOperation.database_backwards
+    package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
+                                   to: ProjectState) throws {
+        try databaseForwards(appLabel, editor, from: from, to: to)
+    }
 }
 
 // Django: django.db.migrations.operations.models.AlterModelTable
@@ -98,13 +118,17 @@ package struct AlterModelTable: ModelOptionOperation, Equatable {
     // Django: django.db.migrations.operations.models.AlterModelTable.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AlterModelTable")
+        let newModel = try to.model(appLabel, name)
+        if editor.routing.allowMigrateModel(newModel) {
+            let oldModel = try from.model(appLabel, name)
+            try editor.alterDbTable(newModel, oldModel.tableName, newModel.tableName)
+        }
     }
 
     // Django: django.db.migrations.operations.models.AlterModelTable.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AlterModelTable")
+        try databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     // Django: django.db.migrations.operations.models.AlterModelTable.describe
@@ -137,13 +161,17 @@ package struct AlterModelTableComment: ModelOptionOperation, Equatable {
     // Django: django.db.migrations.operations.models.AlterModelTableComment.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AlterModelTableComment")
+        let newModel = try to.model(appLabel, name)
+        if editor.routing.allowMigrateModel(newModel) {
+            let oldModel = try from.model(appLabel, name)
+            try editor.alterDbTableComment(newModel, oldModel.dbTableComment, newModel.dbTableComment)
+        }
     }
 
     // Django: django.db.migrations.operations.models.AlterModelTableComment.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AlterModelTableComment")
+        try databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     // Django: django.db.migrations.operations.models.AlterModelTableComment.describe
@@ -183,16 +211,9 @@ package struct AlterUniqueTogether: AlterTogetherOptionOperation, Equatable {
         lhs.hasSameValue(as: rhs)
     }
 
-    // Django: django.db.migrations.operations.models.AlterTogetherOptionOperation.database_forwards
-    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
-                                  to: ProjectState) throws {
-        throw pendingOperation("AlterUniqueTogether")
-    }
-
-    // Django: django.db.migrations.operations.models.AlterTogetherOptionOperation.database_backwards
-    package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
-                                   to: ProjectState) throws {
-        throw pendingOperation("AlterUniqueTogether")
+    package func alterTogether(_ editor: SchemaEditor, _ model: Model, from old: [[String]],
+                               to new: [[String]]) throws {
+        try editor.alterUniqueTogether(model, old, new)
     }
 }
 
@@ -222,16 +243,9 @@ package struct AlterIndexTogether: AlterTogetherOptionOperation, Equatable {
         lhs.hasSameValue(as: rhs)
     }
 
-    // Django: django.db.migrations.operations.models.AlterTogetherOptionOperation.database_forwards
-    package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
-                                  to: ProjectState) throws {
-        throw pendingOperation("AlterIndexTogether")
-    }
-
-    // Django: django.db.migrations.operations.models.AlterTogetherOptionOperation.database_backwards
-    package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
-                                   to: ProjectState) throws {
-        throw pendingOperation("AlterIndexTogether")
+    package func alterTogether(_ editor: SchemaEditor, _ model: Model, from old: [[String]],
+                               to new: [[String]]) throws {
+        try editor.alterIndexTogether(model, old, new)
     }
 }
 
@@ -254,13 +268,28 @@ package struct AlterOrderWithRespectTo: ModelOptionOperation, Equatable {
     // Django: django.db.migrations.operations.models.AlterOrderWithRespectTo.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AlterOrderWithRespectTo")
+        let toModel = try to.model(appLabel, name)
+        guard editor.routing.allowMigrateModel(toModel) else {
+            return
+        }
+        let fromModel = try from.model(appLabel, name)
+        if fromModel.orderWithRespectTo != nil, toModel.orderWithRespectTo == nil {
+            // Remove a field if we need to.
+            try editor.removeField(fromModel, "_order", in: from)
+        } else if toModel.orderWithRespectTo != nil, fromModel.orderWithRespectTo == nil,
+                  var field = toModel.effectiveFields["_order"] {
+            // Add a field if we need to (altering the column is untouched as it's likely a rename).
+            if !field.hasDefault {
+                field.defaultValue = .value(Int64(0))
+            }
+            try editor.addField(fromModel, "_order", field, in: to)
+        }
     }
 
     // Django: django.db.migrations.operations.models.AlterOrderWithRespectTo.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AlterOrderWithRespectTo")
+        try databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     // Django: django.db.migrations.operations.models.AlterOrderWithRespectTo.references_field

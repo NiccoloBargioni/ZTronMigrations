@@ -73,13 +73,25 @@ package struct CreateModel: ModelOperation, Equatable {
     // Django: django.db.migrations.operations.models.CreateModel.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("CreateModel")
+        let model = try to.model(appLabel, name)
+        guard editor.routing.allowMigrateModel(model) else {
+            return
+        }
+        try editor.createModel(model, in: to)
+        // While the `index_together` option has been deprecated some historical migrations might
+        // still have references to them, and the schema editor leaves these indexes to the operation.
+        if !model.indexTogether.isEmpty {
+            try editor.alterIndexTogether(model, [], model.indexTogether)
+        }
     }
 
     // Django: django.db.migrations.operations.models.CreateModel.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("CreateModel")
+        let model = try from.model(appLabel, name)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.deleteModel(model)
+        }
     }
 
     // Django: django.db.migrations.operations.models.CreateModel.describe
@@ -128,13 +140,18 @@ package struct DeleteModel: ModelOperation, Equatable {
     // Django: django.db.migrations.operations.models.DeleteModel.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("DeleteModel")
+        let model = try from.model(appLabel, name)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.deleteModel(model)
+        }
     }
 
     // Django: django.db.migrations.operations.models.DeleteModel.database_backwards
+    /// Creates the table again the way `CreateModel` does, so the `index_together` indexes come back
+    /// with it. Django creates the table alone and loses them.
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("DeleteModel")
+        try CreateModel(model: to.model(appLabel, name)).databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     // Django: django.db.migrations.operations.models.DeleteModel.references_model
@@ -189,13 +206,38 @@ package struct RenameModel: ModelOperation, Equatable {
     // Django: django.db.migrations.operations.models.RenameModel.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RenameModel")
+        let newModel = try to.model(appLabel, newName)
+        guard editor.routing.allowMigrateModel(newModel) else {
+            return
+        }
+        let oldModel = try from.model(appLabel, oldName)
+        // Move the main table.
+        try editor.alterDbTable(newModel, oldModel.tableName, newModel.tableName)
+        // Alter the fields pointing to us. Nothing points anywhere else when the table kept its name,
+        // which is when Django's schema editor finds no field to alter.
+        guard oldModel.tableName != newModel.tableName else {
+            return
+        }
+        for (referrer, references) in from.relations[oldModel.key].pairs where !references.isEmpty {
+            // A model that refers to itself has the new name by now.
+            let relatedKey = referrer == oldModel.key ? newModel.key : referrer
+            let model = try to.model(relatedKey.app, relatedKey.name)
+            // On SQLite, altering a foreign key is building its table anew. The table is built once,
+            // from the model of the new state, whatever the number of fields and foreign key
+            // constraints that point to us: that keeps the columns in their order, as Django does by
+            // altering each field into the very field the new model holds. The table of a model that
+            // is not migrated here is not ours to build.
+            if editor.routing.allowMigrateModel(model) {
+                try editor.remakeTable(model, in: to)
+            }
+        }
     }
 
     // Django: django.db.migrations.operations.models.RenameModel.database_backwards
+    /// The same rename with the names swapped, where Django swaps them in place and back.
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("RenameModel")
+        try RenameModel(oldName: newName, newName: oldName).databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     // Django: django.db.migrations.operations.models.RenameModel.references_model

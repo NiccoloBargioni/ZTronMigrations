@@ -50,6 +50,91 @@ class ModelOperationTestCase: MigrationTestCase {
         try makeState(app, after: models.map { CreateModel(model: $0) })
     }
 
+    // MARK: - Running operations against the database
+
+    /// Applies operations to state and database in one editor session. Django: `apply_operations`.
+    @discardableResult
+    func apply(_ app: String, _ operations: [any MigrationOperation], to state: ProjectState = ProjectState(),
+               routing: MigrationRouting = MigrationRouting()) throws -> ProjectState {
+        var current = state
+        try db.schemaEditor(routing: routing) { editor in
+            for operation in operations {
+                let before = current
+                try operation.stateForwards(app, &current)
+                try operation.databaseForwards(app, editor, from: before, to: current)
+            }
+        }
+        return current
+    }
+
+    /// Unapplies operations, last one first, in one editor session. `state` is the state before the
+    /// first of them. Django: `unapply_operations`.
+    func unapply(_ app: String, _ operations: [any MigrationOperation], from state: ProjectState) throws {
+        var states = [state]
+        for operation in operations {
+            var next = states[states.count - 1]
+            try operation.stateForwards(app, &next)
+            states.append(next)
+        }
+        try db.schemaEditor { editor in
+            for (index, operation) in operations.enumerated().reversed() {
+                try operation.databaseBackwards(app, editor, from: states[index + 1], to: states[index])
+            }
+        }
+    }
+
+    /// Runs the database side of one operation, forwards, in an editor session of its own.
+    func forwards(_ operation: any MigrationOperation, _ app: String, from: ProjectState, to: ProjectState,
+                  routing: MigrationRouting = MigrationRouting()) throws {
+        try db.schemaEditor(routing: routing) { try operation.databaseForwards(app, $0, from: from, to: to) }
+    }
+
+    /// Runs the database side of one operation, backwards, in an editor session of its own.
+    func backwards(_ operation: any MigrationOperation, _ app: String, from: ProjectState, to: ProjectState,
+                   routing: MigrationRouting = MigrationRouting()) throws {
+        try db.schemaEditor(routing: routing) { try operation.databaseBackwards(app, $0, from: from, to: to) }
+    }
+
+    /// The statements one operation issues, forwards or backwards, without those of the session itself.
+    func statements(of operation: any MigrationOperation, _ app: String, from: ProjectState, to: ProjectState,
+                    backwards: Bool = false) throws -> [String] {
+        try db.schemaEditor { editor in
+            resetTrace()
+            if backwards {
+                try operation.databaseBackwards(app, editor, from: from, to: to)
+            } else {
+                try operation.databaseForwards(app, editor, from: from, to: to)
+            }
+            return executed
+        }
+    }
+
+    // MARK: - Looking at the database
+
+    /// The foreign keys of a table, each as `column -> table.column`, in column order.
+    func foreignKeys(_ table: String) throws -> [String] {
+        try db.prepare("PRAGMA foreign_key_list(\(quoteName(table)))").map { row in
+            "\(row[3] ?? "?") -> \(row[2] ?? "?").\(row[4] ?? "?")"
+        }.sorted()
+    }
+
+    /// The column lists of a table's indexes: the unique ones, or the plain ones.
+    func indexedColumns(_ table: String, unique: Bool) throws -> [[String]] {
+        try db.prepare("PRAGMA index_list(\(quoteName(table)))").compactMap { row -> [String]? in
+            guard let name = row[1] as? String, (row[2] as? Int64 == 1) == unique else {
+                return nil
+            }
+            return try db.prepare("PRAGMA index_info(\(quoteName(name)))").map { ($0[2] as? String) ?? "?" }
+        }.sorted { $0.joined(separator: ",") < $1.joined(separator: ",") }
+    }
+
+    /// Asserts that a statement is refused by a constraint. Django: `assertRaises(IntegrityError)`.
+    func assertViolatesConstraint(_ sql: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try db.run(sql), file: file, line: line) { error in
+            XCTAssertTrue("\(error)".lowercased().contains("constraint"), "\(error)", file: file, line: line)
+        }
+    }
+
     // MARK: - The optimizer (tests/migrations/test_base.py, OptimizerTestBase)
 
     /// Asserts what a list of operations optimizes to and, optionally, in how many passes.
