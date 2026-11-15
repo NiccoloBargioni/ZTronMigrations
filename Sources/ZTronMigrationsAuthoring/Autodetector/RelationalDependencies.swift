@@ -151,21 +151,7 @@ extension RelationalDependencies {
         }
         // Adding a field always depends at least on its removal.
         return [OperationDependency(key.app, key.name, operation.name, .remove)] + related
-            + generatedFieldDependencies(operation, key, from, to)
-    }
-
-    // Django: django.db.migrations.autodetector.MigrationAutodetector._get_dependencies_for_generated_field
-    /// The fields added to the model in the same run whose column the expression of a generated
-    /// column mentions.
-    private func generatedFieldDependencies(_ operation: AddField, _ key: ModelKey, _ from: ProjectState,
-                                            _ to: ProjectState) -> [OperationDependency] {
-        let oldFields = from.models[key]?.fields ?? FieldList()
-        let newlyAddedFields = (to.models[key]?.fields.pairs ?? [])
-            .filter { !oldFields.contains($0.name) && $0.name != operation.name }
-            .sorted { pythonLess($0.name, $1.name) }
-        return newlyAddedFields
-            .filter { operation.field.generatedExpressionMentions($0.field.column(named: $0.name)) }
-            .map { OperationDependency(key.app, key.name, $0.name, .create) }
+            + GeneratedColumnDependencies.added(operation, key, from, to)
     }
 
     // Django: the dependencies of RemoveField in generate_deleted_models and in
@@ -183,18 +169,7 @@ extension RelationalDependencies {
             OperationDependency(key.app, key.name, name, .removeOrderWithRespectTo),
             OperationDependency(key.app, key.name, name, .alterFooTogether),
             indexOrConstraint
-        ] + generatedFieldDependencies(removing: name, key, from)
-    }
-
-    // Django: django.db.migrations.autodetector.MigrationAutodetector._get_generated_field_dependencies_for_removed_field
-    /// The generated columns of the old model whose expression mentions the column of a removed field.
-    private func generatedFieldDependencies(removing name: String, _ key: ModelKey,
-                                            _ from: ProjectState) -> [OperationDependency] {
-        guard let model = from.models[key], let column = model.fields[name]?.column(named: name) else {
-            return []
-        }
-        return model.fields.pairs.filter { $0.name != name && $0.field.generatedExpressionMentions(column) }
-            .map { OperationDependency(key.app, key.name, $0.name, .remove) }
+        ] + GeneratedColumnDependencies.removed(name, key, from)
     }
 
     // Django: the dependencies of AlterField in
@@ -207,6 +182,9 @@ extension RelationalDependencies {
         return foreignKeyDependencies(relation.to, key, to)
     }
 
+    // Django: the dependencies of AddConstraint in generate_created_models and in
+    // django.db.migrations.autodetector.MigrationAutodetector.generate_added_constraints
+    /// A foreign key constraint of a model that is being created also waits for the model it points at.
     private func addedConstraint(_ operation: AddConstraint, _ key: ModelKey, _ from: ProjectState,
                                  _ to: ProjectState) -> [OperationDependency] {
         let target = operation.constraint.foreignKey.map { foreignKeyDependencies($0.to, key, to) } ?? []

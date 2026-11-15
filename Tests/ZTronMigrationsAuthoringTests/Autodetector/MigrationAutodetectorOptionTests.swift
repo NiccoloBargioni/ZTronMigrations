@@ -191,10 +191,10 @@ class MigrationAutodetectorOptionTests: AutodetectorTestCase {
         for author in [Fixture.authorUnmanagedDefaultPk, Fixture.authorUnmanagedCustomPk] {
             // The field name the FK on the book model points to
             let changes = try getChanges([], [author, Fixture.book])
-            let added: AddField? = Self.operationsReduce ? nil : try operation(changes, "otherapp", 0, 1)
             let created: CreateModel = try operation(changes, "otherapp", 0, 0)
-            let field = try XCTUnwrap(added?.field ?? created.model.fields.pairs.last?.field)
-            XCTAssertEqual(field.relation?.to, "testapp.Author")
+            let foreignKey = try XCTUnwrap(created.model.fields.pairs.last)
+            XCTAssertEqual(foreignKey.name, "author")
+            XCTAssertEqual(foreignKey.field.relation?.to, "testapp.Author")
         }
     }
 }
@@ -249,6 +249,15 @@ class MigrationAutodetectorUniqueTogetherTests: AutodetectorTestCase {
         XCTAssertEqual(try operation(changes, "otherapp", 0, 1), RemoveField(modelName: "book", name: "author"))
     }
 
+    /// The inverse of test_create_model_and_unique_together: a deleted model gives up its
+    /// unique_together and its foreign key first, and the optimizer folds both into the DeleteModel.
+    func test_uniqueTogether_ofADeletedModelGoesWithTheModel() throws {
+        let changes = try getChanges([Fixture.authorEmpty, Fixture.bookUniqueTogether], [Fixture.authorEmpty])
+        assertNumberMigrations(changes, "otherapp", 1)
+        assertOperationTypes(changes, "otherapp", 0, ["DeleteModel"])
+        XCTAssertEqual(try operation(changes, "otherapp", 0, 0), DeleteModel(name: "Book"))
+    }
+
     // test_unique_together_no_changes
     /// unique_together doesn't generate a migration if no changes have been made.
     func test_uniqueTogether_unchangedIsNoChange() throws {
@@ -265,7 +274,6 @@ class MigrationAutodetectorUniqueTogetherTests: AutodetectorTestCase {
                                      [Fixture.authorEmpty, Fixture.bookUniqueTogether2])
         // Right number/type of migrations?
         assertNumberMigrations(changes, "otherapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "otherapp", 0, ["AlterUniqueTogether"])
         XCTAssertEqual(try operation(changes, "otherapp", 0, 0),
                        AlterUniqueTogether(name: "book", uniqueTogether: [["title", "author"]]))
@@ -304,7 +312,6 @@ class MigrationAutodetectorUniqueTogetherTests: AutodetectorTestCase {
                                      [Fixture.authorEmpty, Fixture.bookUniqueTogether])
         // Right number/type of migrations?
         assertNumberMigrations(changes, "otherapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "otherapp", 0, ["AlterUniqueTogether", "RemoveField"])
         XCTAssertEqual(try operation(changes, "otherapp", 0, 0),
                        AlterUniqueTogether(name: "book", uniqueTogether: [["author", "title"]]))
@@ -333,7 +340,6 @@ class MigrationAutodetectorUniqueTogetherTests: AutodetectorTestCase {
     func test_uniqueTogether_grownBecomesOneAlterUniqueTogether() throws {
         let changes = try getChanges([author(together: ["name"])], [author(together: ["name"], ["age"])])
         assertNumberMigrations(changes, "testapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["AlterUniqueTogether"])
         XCTAssertEqual(try operation(changes, "testapp", 0, 0),
                        AlterUniqueTogether(name: "author", uniqueTogether: [["name"], ["age"]]))
@@ -357,7 +363,6 @@ class MigrationAutodetectorUniqueTogetherTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "otherapp", 1)
         XCTAssertEqual(try operation(changes, "otherapp", 0, 0),
                        RenameField(modelName: "book", oldName: "newfield", newName: "newfield2"))
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "otherapp", 0, ["RenameField", "AlterUniqueTogether"])
         XCTAssertEqual(try operation(changes, "otherapp", 0, 1),
                        AlterUniqueTogether(name: "book", uniqueTogether: [["title", "newfield2"]]))
@@ -377,7 +382,6 @@ class MigrationAutodetectorUniqueTogetherTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "app", 1)
         XCTAssertEqual(try operation(changes, "app", 0, 0),
                        RenameField(modelName: "foo", oldName: "first", newName: "first_renamed"))
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "app", 0, ["RenameField", "AlterUniqueTogether"])
         XCTAssertEqual(try operation(changes, "app", 0, 1),
                        AlterUniqueTogether(name: "foo", uniqueTogether: [["first_renamed", "second"]]))
@@ -438,7 +442,6 @@ class MigrationAutodetectorOrderTests: AutodetectorTestCase {
         let created: CreateModel = try operation(changes, "testapp", 0, 0)
         XCTAssertEqual(created.model.name, "Author")
         XCTAssertFalse(created.model.fields.contains("_order"))
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
         XCTAssertEqual((try operation(changes, "testapp", 0, 0) as CreateModel).model.orderWithRespectTo, "book")
     }
@@ -447,7 +450,6 @@ class MigrationAutodetectorOrderTests: AutodetectorTestCase {
     func test_orderWithRespectTo_ofANewModelIsFoldedWithItsUniqueTogether() throws {
         let changes = try getChanges([], [Fixture.book, orderedAuthor { $0.uniqueTogether("id", "_order") }])
         assertNumberMigrations(changes, "testapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
         let created: CreateModel = try operation(changes, "testapp", 0, 0)
         XCTAssertEqual(created.model.name, "Author")
@@ -460,7 +462,6 @@ class MigrationAutodetectorOrderTests: AutodetectorTestCase {
         let constraint = Constraint.check("book_order_gt_1", sql("\"_order\" > 1"))
         let changes = try getChanges([], [Fixture.book, orderedAuthor { $0.constraint(constraint) }])
         assertNumberMigrations(changes, "testapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
         let created: CreateModel = try operation(changes, "testapp", 0, 0)
         XCTAssertEqual(created.model.name, "Author")
@@ -473,7 +474,6 @@ class MigrationAutodetectorOrderTests: AutodetectorTestCase {
         let index = Index("book_order_idx", on: "_order")
         let changes = try getChanges([], [Fixture.book, orderedAuthor { $0.index(index) }])
         assertNumberMigrations(changes, "testapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
         let created: CreateModel = try operation(changes, "testapp", 0, 0)
         XCTAssertEqual(created.model.name, "Author")

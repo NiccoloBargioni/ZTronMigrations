@@ -90,21 +90,6 @@ func sql(_ template: String) -> SQLFragment {
 class AutodetectorTestCase: XCTestCase {
     typealias Changes = OrderedDictionary<String, [Migration]>
 
-    /// `false` while the operations are the stubs that reduce nothing and describe themselves by
-    /// their type name. The optimizer then leaves generated operations as they are.
-    static let operationsReduce: Bool = {
-        if case .blocked = CreateModel(model: Model("Probe")).reduce(DeleteModel(name: "Probe"), "app") {
-            return false
-        }
-        return true
-    }()
-
-    /// Skips a test whose expectation needs the optimizer to fold operations or a migration to
-    /// suggest its name, until the operations work package provides both.
-    func skipUnlessOperationsReduce() throws {
-        try XCTSkipUnless(Self.operationsReduce, "Needs the behaviour of the operations work package.")
-    }
-
     // make_project_state
     /// Shortcut to make project states from lists of predefined models.
     func makeProjectState(_ models: [Model]) -> ProjectState {
@@ -151,6 +136,14 @@ class AutodetectorTestCase: XCTestCase {
             return nil
         }
         return migrations[position]
+    }
+
+    /// Asserts that an expression throws an error whose message is `message`.
+    func assertThrows<T>(_ message: String, _ expression: @autoclosure () throws -> T, file: StaticString = #filePath,
+                         line: UInt = #line) {
+        XCTAssertThrowsError(try expression(), file: file, line: line) { error in
+            XCTAssertEqual("\(error)", message, file: file, line: line)
+        }
     }
 
     // assertNumberMigrations

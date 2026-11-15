@@ -1,4 +1,4 @@
-import SQLite
+import Foundation
 import ZTronMigrations
 
 // Django: django.db.migrations.autodetector.MigrationAutodetector
@@ -99,7 +99,6 @@ package final class MigrationAutodetector {
     /// The key of a renamed field to the name it had.
     var renamedFields = [FieldKey: String]()
     var renamedOperations = [RenamedField]()
-    var renamedIndexTogetherValues = [ModelKey: [[String]]]()
 
     var oldModelKeys = Set<ModelKey>()
     var oldUnmanagedKeys = Set<ModelKey>()
@@ -111,6 +110,8 @@ package final class MigrationAutodetector {
     var newFieldKeys = Set<FieldKey>()
 
     // Django: django.db.migrations.autodetector.MigrationAutodetector.__init__
+    /// Creates an autodetector for a pair of states. Nothing is compared until a verb is called.
+    ///
     /// - Parameters:
     ///   - fromState: The state the migrations on disk produce.
     ///   - toState: The state the models declare now.
@@ -127,9 +128,11 @@ package final class MigrationAutodetector {
         self.questioner = questioner
         self.declarations = declarations
         self.swappables = swappables
-        let inferred: [any OperationDependencyProvider] = infersDependencies
-            ? [RelationalDependencies(swappables: swappables)] : []
-        self.providers = [DeclaredDependencies(declarations)] + inferred + providers
+        // What a generated column needs of its own table is derived either way; Django's lists have
+        // it in a place of their own, which `RelationalDependencies` keeps.
+        let derived: [any OperationDependencyProvider] = infersDependencies
+            ? [RelationalDependencies(swappables: swappables)] : [GeneratedColumnDependencies()]
+        self.providers = [DeclaredDependencies(declarations)] + derived + providers
         existingApps = Set(fromState.modelKeys.map(\.app))
         renamedFromState = fromState
     }
@@ -148,13 +151,15 @@ extension MigrationAutodetector {
     ///   - migrationName: A name for the migrations instead of the suggested one.
     ///   - initialApps: The apps without migrations for which an initial migration is wanted. Django
     ///     asks its questioner (`ask_initial`); here the caller says.
+    ///   - now: The time a migration whose operations suggest no name is named after.
     /// - Returns: The migrations of each app, in the order the apps got their first one.
     /// - Throws: `MigrationError`, or whatever the questioner throws.
     package func changes<Payload>(graph: MigrationGraph<Payload>, trimToApps: Set<String> = [],
                                   convertApps: Set<String> = [], migrationName: String? = nil,
-                                  initialApps: Set<String> = []) throws -> OrderedDictionary<String, [Migration]> {
+                                  initialApps: Set<String> = [],
+                                  now: Date = Date()) throws -> OrderedDictionary<String, [Migration]> {
         var changes = try detectChanges(convertApps: convertApps, graph: graph)
-        changes = arrangeForGraph(changes, graph, migrationName: migrationName, initialApps: initialApps)
+        changes = arrangeForGraph(changes, graph, migrationName: migrationName, initialApps: initialApps, now: now)
         if !trimToApps.isEmpty {
             changes = self.trimToApps(changes, trimToApps)
         }
@@ -179,6 +184,9 @@ extension MigrationAutodetector {
         try detect(convertApps, nil)
     }
 
+    // Django: django.db.migrations.autodetector.MigrationAutodetector._detect_changes
+    /// Runs the generators in Django's order, between the two phases for triggers and views, then
+    /// sorts the operations, chops them up into migrations and optimizes those.
     private func detect(_ convertApps: Set<String>,
                         _ leafNodes: ((String) -> [MigrationKey])?) throws -> OrderedDictionary<String, [Migration]> {
         reset()
@@ -321,11 +329,15 @@ extension MigrationAutodetector {
         try toState.model(key.app, key.name)
     }
 
-    /// A field of a model, with the message of Django's `KeyError` turned into a sentence for a
-    /// missing one.
+    // Django: django.db.migrations.state.ModelState.get_field, whose KeyError names the missing field
+    /// A field of a model. `_order` stands for the field that `order_with_respect_to` names.
+    ///
+    /// - Throws: `MigrationError.invalid` when `order_with_respect_to` names a field the model does
+    ///   not have.
     func field(_ name: String, of model: Model) throws -> Field {
         guard let field = model.field(named: name) else {
-            throw MigrationError.invalid("\(model.label) has no field named \(pythonRepr(name))")
+            let missing = name == "_order" ? model.orderWithRespectTo ?? name : name
+            throw MigrationError.invalid("\(model.label) has no field named \(pythonRepr(missing))")
         }
         return field
     }

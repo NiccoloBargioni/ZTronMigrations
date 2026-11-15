@@ -107,13 +107,13 @@ extension MigrationAuthor {
                 changes[app] = [Migration("custom").bound(to: app)]
             }
             changes = autodetector.arrangeForGraph(changes, loader.graph, migrationName: migrationName,
-                                                   initialApps: initialApps)
+                                                   initialApps: initialApps, now: migrator.now())
             return MakeMigrationsResult(written: try writeMigrationFiles(changes.pairs))
         }
         // Detect changes
         let changes = try autodetector.changes(
             graph: loader.graph, trimToApps: Set(appLabels), convertApps: Set(appLabels), migrationName: migrationName,
-            initialApps: initialApps
+            initialApps: initialApps, now: migrator.now()
         ).pairs.filter { !$0.value.isEmpty }
         guard !changes.isEmpty else {
             // No changes? Tell them.

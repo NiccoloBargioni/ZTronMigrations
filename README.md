@@ -35,6 +35,17 @@ MigrationGate(ZTronSchema.migrator, on: DatabaseFile(path)) {
 }
 ```
 
+```swift
+import ZTronMigrationsAuthoring
+
+// At development time: write the migration that brings the history up to the declared models.
+try ZTronSchema.migrator
+    .models("ztron", ZTronSchema.tool)
+    .authoring()
+    .writing("ztron", to: migrationsDirectory, extending: "ZTronSchema")
+    .makeMigrations()
+```
+
 There are no configuration objects: fields, models, migrations and the migrator are values
 built by chaining calls, and the package meets its surroundings through a handful of boundary
 protocols.

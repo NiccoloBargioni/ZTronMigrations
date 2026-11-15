@@ -217,6 +217,18 @@ class RehearsalTests: XCTestCase {
         try Rehearsal.run([], from: state(after: initial))
     }
 
+    func test_run_followsTheStateAnOperationAccountsFor() throws {
+        // Neither statement can run here, but both say what they do to the schema, and the
+        // operations after them rely on it: widening a column remakes the table and copies it.
+        let next = Migration("0002_raw").bound(to: "ztron").after("0001_initial")
+            .runSQL("this is not SQL", state: Operations().addField("Tool", "rating", .float().null()))
+            .separate(database: Operations().runSQL("nor is this"),
+                      state: Operations().addField("Tool", "stars", .integer().default(0)))
+            .alterField("Tool", "rating", .float().default(1.5))
+            .alterField("Tool", "stars", .bigInteger().default(0))
+        try Rehearsal.run([next], from: state(after: initial))
+    }
+
     func test_run_appliesTheMigrationsInDependencyOrder() throws {
         let rating = Migration("0002_tool_rating").bound(to: "ztron").after("0001_initial")
             .addField("Tool", "rating", .float().null())

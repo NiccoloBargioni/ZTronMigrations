@@ -1,3 +1,4 @@
+import Foundation
 import ZTronMigrations
 
 // Turning the generated operations into migrations: sorting, chopping into migrations, optimizing,
@@ -89,6 +90,8 @@ extension MigrationAutodetector {
         return "{\(apps.joined(separator: ", "))}"
     }
 
+    // Django: the body of the loop over the apps in
+    // django.db.migrations.autodetector.MigrationAutodetector._build_migration_list
     /// Moves the operations at the head of an app's list whose dependencies are satisfied into a
     /// migration, or puts them back when the list could not be emptied and nothing forces a cut yet.
     private func chop(_ app: String, _ chopMode: inout Bool, _ leafNodes: ((String) -> [MigrationKey])?) throws {
@@ -164,7 +167,7 @@ extension MigrationAutodetector {
     /// Chains the migrations of each app, removes duplicate dependencies and optimizes the operations.
     ///
     /// A Python set has no order, so the dependencies are sorted. What the client declared for an app
-    /// as a whole (`DependencyDeclaration.migration`) is added to the app's first migration.
+    /// as a whole (`DependencyDeclaration.migration`) is added to every migration of the app.
     func optimizeMigrations() {
         for (app, generated) in migrations.pairs {
             var chained = generated
@@ -172,18 +175,16 @@ extension MigrationAutodetector {
             for index in chained.indices.dropFirst() {
                 chained[index].dependencies.append(.migration(MigrationKey(app, chained[index - 1].name)))
             }
-            if let first = chained.indices.first {
-                chained[first].dependencies += declarations.compactMap { declaration in
-                    if case .migration(app, let needed) = declaration {
-                        return .migration(needed)
-                    }
-                    return nil
+            let declared = declarations.compactMap { declaration -> MigrationDependency? in
+                if case .migration(app, let needed) = declaration {
+                    return .migration(needed)
                 }
+                return nil
             }
             migrations[app] = chained.map { migration in
                 migration.with {
                     // De-dupe dependencies
-                    $0.dependencies = sortedWithoutDuplicates($0.dependencies)
+                    $0.dependencies = sortedWithoutDuplicates($0.dependencies + declared)
                     // Optimize migrations
                     $0.operationList = Operations(MigrationOptimizer.optimize($0.operationList.list, app))
                 }
@@ -191,6 +192,9 @@ extension MigrationAutodetector {
         }
     }
 
+    // Django: `list(set(migration.dependencies))` in
+    // django.db.migrations.autodetector.MigrationAutodetector._optimize_migrations
+    /// The dependencies without duplicates, ordered like the tuples Django keeps.
     private func sortedWithoutDuplicates(_ dependencies: [MigrationDependency]) -> [MigrationDependency] {
         var result = [MigrationDependency]()
         for dependency in dependencies where !result.contains(dependency) {
@@ -268,6 +272,8 @@ extension MigrationAutodetector {
         return checkFieldDependency(operation, dependency.kind, model, field)
     }
 
+    // Django: the branches of django.db.migrations.autodetector.MigrationAutodetector.check_dependency
+    // for a dependency that names a field
     private func checkFieldDependency(_ operation: any MigrationOperation, _ kind: OperationDependency.Kind,
                                       _ model: String, _ field: String) -> Bool {
         switch kind {
@@ -320,10 +326,11 @@ extension MigrationAutodetector {
     ///   - initialApps: The apps without migrations for which an initial migration is wanted. The
     ///     migrations of any other app without migrations are dropped, and what depended on them
     ///     depends on the app's `__first__` migration. Django: `questioner.ask_initial`.
+    ///   - now: The time a migration whose operations suggest no name is named after.
     /// - Returns: The migrations of each app under their final names.
     package func arrangeForGraph<Payload>(_ changes: OrderedDictionary<String, [Migration]>, _ graph: MigrationGraph<Payload>,
-                                          migrationName: String? = nil,
-                                          initialApps: Set<String>) -> OrderedDictionary<String, [Migration]> {
+                                          migrationName: String? = nil, initialApps: Set<String>,
+                                          now: Date = Date()) -> OrderedDictionary<String, [Migration]> {
         let leaves = graph.leafNodes()
         var nameMap = [MigrationKey: MigrationKey]()
         var arranged = changes
@@ -343,7 +350,8 @@ extension MigrationAutodetector {
             var nextNumber = appLeaf.map { (Self.parseNumber($0.name) ?? 0) + 1 } ?? 1
             // Name each migration
             arranged[app] = migrations.enumerated().map { index, migration in
-                let name = name(of: migration, at: index, number: nextNumber, after: appLeaf, migrationName)
+                let suggested = index == 0 && appLeaf == nil ? "initial" : String(migration.suggestName(now: now).prefix(100))
+                let name = numbered(nextNumber, migrationName.flatMap { $0.isEmpty ? nil : $0 } ?? suggested)
                 nameMap[migration.key] = MigrationKey(app, name)
                 nextNumber += 1
                 return migration.with {
@@ -370,30 +378,12 @@ extension MigrationAutodetector {
         return arranged
     }
 
-    // Django: the naming in django.db.migrations.autodetector.MigrationAutodetector.arrange_for_graph
-    /// The final name of a migration: its number, then the given name, `initial` for the first
-    /// migration of an app that had none, or what the migration suggests.
-    private func name(of migration: Migration, at index: Int, number: Int, after appLeaf: MigrationKey?,
-                      _ migrationName: String?) -> String {
+    // Django: `"%04i" % next_number` and the join in
+    // django.db.migrations.autodetector.MigrationAutodetector.arrange_for_graph
+    /// The final name of a migration: its number in at least four digits, then its name.
+    private func numbered(_ number: Int, _ name: String) -> String {
         let digits = String(number)
-        let padded = String(repeating: "0", count: max(0, 4 - digits.count)) + digits
-        if let migrationName {
-            return "\(padded)_\(migrationName)"
-        }
-        if index == 0, appLeaf == nil {
-            return "\(padded)_initial"
-        }
-        return "\(padded)_\(suggestedName(migration).prefix(100))"
-    }
-
-    // Django: django.db.migrations.migration.Migration.suggest_name
-    /// Stands in for `Migration.suggestName` until the operations work package provides it.
-    private func suggestedName(_ migration: Migration) -> String {
-        if migration.initial == true {
-            return "initial"
-        }
-        let fragments = migration.operationList.list.compactMap { $0.migrationNameFragment }
-        return fragments.isEmpty ? "auto" : fragments.joined(separator: "_")
+        return String(repeating: "0", count: max(0, 4 - digits.count)) + digits + "_" + name
     }
 
     // Django: django.db.migrations.autodetector.MigrationAutodetector._trim_to_apps

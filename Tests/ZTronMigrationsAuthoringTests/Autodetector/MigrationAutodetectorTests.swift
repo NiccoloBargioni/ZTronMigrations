@@ -8,12 +8,23 @@ import SQLite
 //
 //   MigrationAutodetectorTests            naming, numbering, trimming and migration dependencies
 //   MigrationAutodetectorFieldTests       fields
-//   MigrationAutodetectorModelTests       models, their relations, bases and swappable models
+//   MigrationAutodetectorModelTests       models, their relations and their bases
 //   MigrationAutodetectorOptionTests      tables, options, unique_together and order_with_respect_to
 //   MigrationAutodetectorIndexTests       indexes and constraints
+//   MigrationAutodetectorSwappableTests   swappable models
 //
 // Every port runs with `RelationalDependencies` on, because Django's expectations are the order and
 // the dependencies its own derivation produces.
+//
+// What Django has no test for, or does not have at all, is tested beside the ports:
+//
+//   AutodetectorGeneratorOrderTests       no provider: the order of the generators (design 4.9)
+//   DeclaredDependenciesTests             the table that translates the client's declarations
+//   RelationalDependenciesTests           Django's dependency lists, operation by operation
+//   MigrationAutodetectorExtensionTests   triggers and views (design 4.11)
+//   MigrationAutodetectorArrangeTests     errors, the entry point, apps without an initial migration
+//   MigrationAutodetectorRelationTests    foreign key constraints and index_together
+//   AutodetectorConvergenceTests          generated migrations, applied, leave nothing to detect
 //
 // Of the 163 tests of AutodetectorTests, 122 are ported. The other 41 are left out for one of four
 // reasons; two of the four have no test here.
@@ -99,7 +110,6 @@ class MigrationAutodetectorTests: AutodetectorTestCase {
         // Make sure there's a new name, deps match, etc.
         XCTAssertEqual(dependencies(try XCTUnwrap(changes["testapp"]?.first)), ["(testapp, 0002_foobar)"])
         XCTAssertEqual(dependencies(try XCTUnwrap(changes["otherapp"]?.first)), ["(otherapp, 0001_initial)"])
-        try skipUnlessOperationsReduce()
         XCTAssertEqual(changes["testapp"]?.first?.name, "0003_author")
         XCTAssertEqual(changes["otherapp"]?.first?.name, "0002_stable")
     }
@@ -193,7 +203,6 @@ class MigrationAutodetectorTests: AutodetectorTestCase {
         // Right number/type of migrations?
         assertNumberMigrations(changes, "otherapp", 1)
         assertMigrationDependencies(changes, "otherapp", 0, [("migrations", "__first__")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "otherapp", 0, ["CreateModel"])
         let operation: CreateModel = try operation(changes, "otherapp", 0, 0)
         XCTAssertEqual(operation.model.name, "Book")
@@ -213,7 +222,6 @@ class MigrationAutodetectorTests: AutodetectorTestCase {
         // Right number/type of migrations?
         assertNumberMigrations(changes, "otherapp", 1)
         assertMigrationDependencies(changes, "otherapp", 0, [("migrations", "0002_second")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "otherapp", 0, ["CreateModel"])
         let operation: CreateModel = try operation(changes, "otherapp", 0, 0)
         XCTAssertEqual(operation.model.name, "Book")

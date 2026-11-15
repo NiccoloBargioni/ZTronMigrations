@@ -37,6 +37,18 @@ package struct OperationDependency: Hashable, Sendable {
 /// `MigrationAuthor.inferringDependencies()` switches on. The answers of all providers are united.
 package protocol OperationDependencyProvider: Sendable {
     /// What must already have happened before `operation`, generated for `appLabel`, can run.
+    ///
+    /// The autodetector sorts with CPython's `TopologicalSorter`, which emits the operations that wait
+    /// for nothing first. A provider that makes a `CreateModel` wait therefore also has to make the
+    /// operations on that model wait for the `CreateModel`, as both providers of this package do.
+    ///
+    /// - Parameters:
+    ///   - operation: The generated operation.
+    ///   - appLabel: The app it is generated for.
+    ///   - from: The old state with the renames found in this run applied, so that the names in it
+    ///     are the names the generated operations use. A model it lacks is being created.
+    ///   - to: The new state. A model it lacks is being deleted.
+    /// - Returns: The dependencies, in the order they are to be looked at.
     func dependencies(of operation: any MigrationOperation, appLabel: String, from: ProjectState,
                       to: ProjectState) -> [OperationDependency]
 }

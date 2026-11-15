@@ -10,3 +10,7 @@
 * `ZTronMigrationsAuthoring`: autodetector, questioner, writer, `makemigrations`,
   `squashmigrations`, `optimizemigration` and a command line
 * `ZTronMigrationsUI`: `MigrationGate`, `MigrationRunner`, `MigrationList`
+* Generated migrations are rehearsed on an in-memory database before they are written
+* A renamed column is renamed in the indexes, constraints and SQL of its model, and SQL that
+  names a column the table does not have is refused
+* The examples of `Documentation/Index.md` are compiled and run by the test suite
