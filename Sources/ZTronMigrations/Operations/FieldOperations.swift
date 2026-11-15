@@ -161,14 +161,30 @@ package struct AddField: FieldOperation, Equatable {
         try state.addField(appLabel, modelNameLower, name, field, preserveDefault: preserveDefault)
     }
 
+    // Django: AddField.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AddField")
+        let toModel = try to.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(toModel) else {
+            return
+        }
+        let fromModel = try from.model(appLabel, modelName)
+        var field = try toModel.editorField(named: name)
+        if !preserveDefault {
+            // The state has dropped the one-off default; the database still needs it to backfill.
+            field.defaultValue = self.field.defaultValue
+        }
+        try editor.addField(fromModel, name, field, in: to)
     }
 
+    // Django: AddField.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AddField")
+        let fromModel = try from.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(fromModel) else {
+            return
+        }
+        try editor.removeField(fromModel, name, in: from)
     }
 
     package func describe() -> String {
@@ -223,14 +239,25 @@ package struct RemoveField: FieldOperation, Equatable {
         try state.removeField(appLabel, modelNameLower, name)
     }
 
+    // Django: RemoveField.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RemoveField")
+        let fromModel = try from.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(fromModel) else {
+            return
+        }
+        try editor.removeField(fromModel, name, in: from)
     }
 
+    // Django: RemoveField.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("RemoveField")
+        let toModel = try to.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(toModel) else {
+            return
+        }
+        let fromModel = try from.model(appLabel, modelName)
+        try editor.addField(fromModel, name, try toModel.editorField(named: name), in: to)
     }
 
     package func describe() -> String {
@@ -285,14 +312,27 @@ package struct AlterField: FieldOperation, Equatable {
         try state.alterField(appLabel, modelNameLower, name, field, preserveDefault: preserveDefault)
     }
 
+    // Django: AlterField.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AlterField")
+        let toModel = try to.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(toModel) else {
+            return
+        }
+        let fromModel = try from.model(appLabel, modelName)
+        let fromField = try fromModel.editorField(named: name)
+        var toField = try toModel.editorField(named: name)
+        if !preserveDefault {
+            // The state has dropped the one-off default; the database still needs it to backfill.
+            toField.defaultValue = field.defaultValue
+        }
+        try editor.alterField(fromModel, name, from: fromField, to: toField, in: to, before: from)
     }
 
+    // Django: AlterField.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AlterField")
+        try databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     package func describe() -> String {
@@ -363,14 +403,25 @@ package struct RenameField: FieldOperation, Equatable {
         try state.renameField(appLabel, modelNameLower, oldName, newName)
     }
 
+    // Django: RenameField.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RenameField")
+        let toModel = try to.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(toModel) else {
+            return
+        }
+        let fromModel = try from.model(appLabel, modelName)
+        try editor.alterField(fromModel, oldName, from: try fromModel.editorField(named: oldName),
+                              to: try toModel.editorField(named: newName), newName: newName, in: to, before: from)
     }
 
+    // Django: RenameField.database_backwards
+    /// The rename the other way round: the field called `newName` in `from` becomes the one called
+    /// `oldName` in `to`.
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("RenameField")
+        try RenameField(modelName: modelName, oldName: newName, newName: oldName)
+            .databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     package func describe() -> String {

@@ -39,14 +39,22 @@ package struct AddConstraint: IndexOperation, Equatable {
         try state.addConstraint(appLabel, modelNameLower, constraint)
     }
 
+    // Django: AddConstraint.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AddConstraint")
+        let model = try to.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.addConstraint(model, constraint, in: to)
+        }
     }
 
+    // Django: AddConstraint.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AddConstraint")
+        let model = try to.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.removeConstraint(model, constraint, in: to)
+        }
     }
 
     package func describe() -> String {
@@ -92,14 +100,23 @@ package struct RemoveConstraint: IndexOperation, Equatable {
         try state.removeConstraint(appLabel, modelNameLower, name)
     }
 
+    // Django: RemoveConstraint.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RemoveConstraint")
+        let model = try to.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            let constraint = try from.model(appLabel, modelName).constraint(named: name)
+            try editor.removeConstraint(model, constraint, in: to)
+        }
     }
 
+    // Django: RemoveConstraint.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("RemoveConstraint")
+        let model = try to.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.addConstraint(model, try model.constraint(named: name), in: to)
+        }
     }
 
     package func describe() -> String {

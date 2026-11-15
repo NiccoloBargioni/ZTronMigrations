@@ -165,6 +165,13 @@ class RenameIndexTests: FieldOperationTestCase {
                        RenameIndex(modelName: "Pony", newName: "idx", oldFields: ["weight"]).describe())
     }
 
+    func test_renameIndex_describesItselfEvenWithoutAnIndexToFind() {
+        // Such an operation fails `validate()`, and whatever reports that can still show it.
+        let neither = RenameIndex(modelName: "Pony", newName: "idx")
+        XCTAssertEqual("Rename unnamed index for () on Pony to idx", neither.describe())
+        XCTAssertEqual("rename_pony__idx", neither.migrationNameFragment)
+    }
+
     func test_renameIndex_needsExactlyOneWayToFindTheIndex() {
         // Django: test_rename_index_arguments
         assertThrows("RenameIndex.old_name and old_fields are mutually exclusive.",

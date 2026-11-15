@@ -20,25 +20,6 @@ extension IndexOperation {
 }
 
 private extension Index {
-    // Django: django.db.models.indexes.Index.__repr__
-    /// The index as Django's messages show it: `<Index: fields=['pink']>`.
-    var pythonDescription: String {
-        var description = "<Index:"
-        if !fields.isEmpty {
-            description += " fields=\(pythonRepr(fields))"
-        }
-        if !expressions.isEmpty {
-            description += " expressions=(\(expressions.map(\.sql).joined(separator: ", ")))"
-        }
-        if !name.isEmpty {
-            description += " name=\(pythonRepr(name))"
-        }
-        if let condition {
-            description += " condition=\(condition.sql)"
-        }
-        return description + ">"
-    }
-
     // Django: django.db.models.indexes.Index.__init__, the checks that apply to SQLite
     /// The checks Django performs when an index is constructed.
     func validate() throws {
@@ -83,9 +64,11 @@ package struct AddIndex: IndexOperation, Equatable {
     package func validate() throws {
         try index.validate()
         if index.name.isEmpty {
+            // Django shows `repr(index)`. An index that got this far without a name has fields and
+            // nothing else, so that is all there is to show.
             throw MigrationError.badMigration(
                 "Indexes passed to AddIndex operations require a name argument. " +
-                    "\(index.pythonDescription) doesn't have one."
+                    "<Index: fields=\(pythonRepr(index.fields))> doesn't have one."
             )
         }
         try OperationFragments.validate(index.expressions + (index.condition.map { [$0] } ?? []), model: modelName)
@@ -95,14 +78,22 @@ package struct AddIndex: IndexOperation, Equatable {
         try state.addIndex(appLabel, modelNameLower, index)
     }
 
+    // Django: AddIndex.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("AddIndex")
+        let model = try to.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.addIndex(model, index)
+        }
     }
 
+    // Django: AddIndex.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("AddIndex")
+        let model = try from.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.removeIndex(model, index)
+        }
     }
 
     // Django: AddIndex.describe
@@ -153,14 +144,22 @@ package struct RemoveIndex: IndexOperation, Equatable {
         try state.removeIndex(appLabel, modelNameLower, name)
     }
 
+    // Django: RemoveIndex.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RemoveIndex")
+        let model = try from.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.removeIndex(model, try model.index(named: name))
+        }
     }
 
+    // Django: RemoveIndex.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("RemoveIndex")
+        let model = try to.model(appLabel, modelName)
+        if editor.routing.allowMigrateModel(model) {
+            try editor.addIndex(model, try model.index(named: name))
+        }
     }
 
     package func describe() -> String {
@@ -212,37 +211,86 @@ package struct RenameIndex: IndexOperation, Equatable {
         .alteration
     }
 
+    /// What the index to rename is found by.
+    private enum Source {
+        case name(String)
+        case fields([String])
+    }
+
     // Django: RenameIndex.__init__
-    package func validate() throws {
-        if givenOldName == nil, givenOldFields == nil {
+    /// What the operation finds its index by. Exactly one of the old name and the old fields has to
+    /// be given; Django's constructor refuses anything else with these messages.
+    private func source() throws -> Source {
+        switch (givenOldName, givenOldFields) {
+        case (let oldName?, nil):
+            return .name(oldName)
+        case (nil, let oldFields?):
+            return .fields(oldFields)
+        case (nil, nil):
             throw MigrationError.badMigration(
                 "RenameIndex requires one of old_name and old_fields arguments to be set."
             )
-        }
-        if givenOldName != nil, givenOldFields != nil {
+        default:
             throw MigrationError.badMigration("RenameIndex.old_name and old_fields are mutually exclusive.")
         }
     }
 
+    // Django: RenameIndex.__init__
+    package func validate() throws {
+        _ = try source()
+    }
+
     // Django: RenameIndex.state_forwards
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
-        try validate()
-        if let oldFields = givenOldFields {
+        switch try source() {
+        case .fields(let oldFields):
             try state.addIndex(appLabel, modelNameLower, Index(name: newName, fields: oldFields))
             try state.removeModelOption(appLabel, modelNameLower, \.indexTogether, oldFields)
-        } else if let oldName = givenOldName {
+        case .name(let oldName):
             try state.renameIndex(appLabel, modelNameLower, oldName, newName)
         }
     }
 
+    // Django: RenameIndex.database_forwards
     package func databaseForwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                   to: ProjectState) throws {
-        throw pendingOperation("RenameIndex")
+        let source = try self.source()
+        let model = try to.model(appLabel, modelName)
+        guard editor.routing.allowMigrateModel(model) else {
+            return
+        }
+        let fromModel = try from.model(appLabel, modelName)
+        let oldIndex: Index
+        switch source {
+        case .fields(let oldFields):
+            let columns = try oldFields.map { try fromModel.editorField(named: $0).column(named: $0) }
+            let matching = try editor.constraintNames(fromModel, columns: columns, unique: false, index: true)
+            guard let matchingName = matching.first, matching.count == 1 else {
+                throw MigrationError.invalid(
+                    "Found wrong number (\(matching.count)) of indexes for " +
+                        "\(fromModel.tableName)(\(columns.joined(separator: ", ")))."
+                )
+            }
+            oldIndex = Index(name: matchingName, fields: oldFields)
+        case .name(let oldName):
+            oldIndex = try fromModel.index(named: oldName)
+        }
+        // Don't alter when the index name is not changed.
+        if oldIndex.name == newName {
+            return
+        }
+        try editor.renameIndex(model, oldIndex, try model.index(named: newName))
     }
 
+    // Django: RenameIndex.database_backwards
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
-        throw pendingOperation("RenameIndex")
+        guard case .name(let oldName) = try source() else {
+            // Backward operation with unnamed index is a no-op.
+            return
+        }
+        try RenameIndex(modelName: modelName, newName: oldName, oldName: newName)
+            .databaseForwards(appLabel, editor, from: from, to: to)
     }
 
     // Django: RenameIndex.describe
