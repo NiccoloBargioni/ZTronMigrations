@@ -96,4 +96,89 @@ class OperationsIntegrationTests: ModelOperationTestCase {
         try backwards(operation, app, from: newState, to: projectState)
         try assertModelsAndTables(afterDatabase: false)
     }
+
+    // MARK: - Renames and the operations that name the renamed field
+
+    /// The states two lists of operations lead to, to tell whether an optimization is sound.
+    private func assertSameState(_ lhs: [any MigrationOperation], _ rhs: [any MigrationOperation], app: String = "migrations",
+                                 from state: ProjectState = ProjectState(), file: StaticString = #filePath, line: UInt = #line) throws {
+        let left = try makeState(app, after: lhs, from: state)
+        let right = try makeState(app, after: rhs, from: state)
+        XCTAssertEqual(left.modelKeys.sorted(), right.modelKeys.sorted(), file: file, line: line)
+        for model in left.orderedModels {
+            XCTAssertTrue(try right.model(model.appLabel, model.name).hasSameState(as: model),
+                          "\(model.label) differs", file: file, line: line)
+        }
+    }
+
+    /// A generated column names the columns it uses. Django's `reduce` lets its `AddField` pass the
+    /// rename of such a column, because the rename does not mention the generated field; behind the
+    /// rename the column would use a name that is gone.
+    func test_generatedColumn_doesNotPassTheRenameOfAColumnItUses() throws {
+        let weight = SQLite.Expression<Int>("weight")
+        let start = try makeState("migrations", after: [CreateModel(model: Model("Pony").field("weight", .integer()))])
+        let double = Field.generated(weight * 2, as: .integer())
+        let operations: [any MigrationOperation] = [
+            AddField(modelName: "Pony", name: "double", field: double),
+            RenameField(modelName: "Pony", oldName: "weight", newName: "mass"),
+            RenameField(modelName: "Pony", oldName: "double", newName: "twice")
+        ]
+        // The second rename still merges into the AddField, which stays in front of the first.
+        let expected: [any MigrationOperation] = [
+            AddField(modelName: "Pony", name: "twice", field: double),
+            RenameField(modelName: "Pony", oldName: "weight", newName: "mass")
+        ]
+        assertOptimizesTo(operations, expected)
+        try assertSameState(operations, expected, from: start)
+        // Both apply, and the column ends up using the renamed one.
+        try apply("migrations", [CreateModel(model: Model("Pony").field("weight", .integer()))] + expected)
+        let table = try XCTUnwrap(try db.scalar("SELECT sql FROM sqlite_master WHERE name = 'migrations_pony'") as? String)
+        XCTAssertTrue(table.contains("\"twice\" integer GENERATED ALWAYS AS (\"mass\" * 2)"), table)
+    }
+
+    /// A foreign key to a named field, and a foreign key constraint, name the field they point at.
+    /// Django's `reduce` lets the rename of that field move in front of the model that has the key.
+    func test_foreignKeyToANamedField_doesNotPassTheRenameOfThatField() {
+        let code = CreateModel(model: Model("Country").field("code", .char(2).unique()))
+        let rename = RenameField(modelName: "Country", oldName: "code", newName: "iso")
+        assertDoesNotOptimize([code, CreateModel(model: Model("City").field("country", .foreignKey("Country", "code"))), rename])
+        assertDoesNotOptimize([
+            code,
+            CreateModel(model: Model("City").field("country", .char(2))
+                .foreignKey("city_country_fk", ["country"], references: "Country", ["code"])),
+            rename
+        ])
+        // A constraint that is added later is taken into its model, and the rename stays behind both.
+        let constrained = CreateModel(model: Model("City").field("country", .char(2))
+            .foreignKey("city_country_fk", ["country"], references: "Country", ["code"]))
+        assertOptimizesTo(
+            [
+                code,
+                CreateModel(model: Model("City").field("country", .char(2))),
+                AddConstraint(modelName: "City",
+                              constraint: .foreignKey("city_country_fk", ["country"], references: "Country", ["code"])),
+                rename
+            ],
+            [code, constrained, rename]
+        )
+        // A model that has nothing to do with the field is still passed, and the rename merges.
+        assertOptimizesTo(
+            [code, CreateModel(model: Model("River").field("name", .char(40))), rename],
+            [CreateModel(model: Model("River").field("name", .char(40))),
+             CreateModel(model: Model("Country").field("iso", .char(2).unique()))]
+        )
+    }
+
+    /// `order_with_respect_to` names a field. Django's state leaves it alone when the field is renamed
+    /// and its `CreateModel.reduce` renames it; here both do.
+    func test_orderWithRespectTo_followsARenameWithAndWithoutTheOptimizer() throws {
+        let operations: [any MigrationOperation] = [
+            CreateModel(model: Model("Rider").field("pony", .integer()).field("name", .char(20)).orderWithRespectTo("pony")),
+            RenameField(modelName: "Rider", oldName: "pony", newName: "horse")
+        ]
+        let optimized = MigrationOptimizer.optimize(operations, "migrations")
+        XCTAssertEqual(1, optimized.count)
+        try assertSameState(operations, optimized)
+        XCTAssertEqual("horse", try makeState("migrations", after: operations).model("migrations", "rider").orderWithRespectTo)
+    }
 }

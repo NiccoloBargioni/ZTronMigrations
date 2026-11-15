@@ -185,9 +185,9 @@ extension ProjectState {
     /// and the `to` fields of the foreign keys that point at it.
     ///
     /// As in Django the renamed field moves to the end of the model's fields. Unlike Django, the
-    /// indexes and constraints of the model follow the rename as well, the SQL of checks, conditions
-    /// and generated columns included: SQLite renames the column in all of them, and a state that
-    /// kept the old name would write it back at the next table remake.
+    /// indexes, the constraints and `order_with_respect_to` of the model follow the rename as well,
+    /// the SQL of checks, conditions and generated columns included: SQLite renames the column in
+    /// all of them, and a state that kept the old name would write it back at the next table remake.
     ///
     /// - Throws: `MigrationError.invalid` when the state has no such model or the model no such field.
     package mutating func renameField(_ appLabel: String, _ modelName: String, _ oldName: String,
@@ -282,6 +282,10 @@ extension Model {
             }
             return Constraint(name: constraint.name,
                               kind: .unique(fields: renamed(names), expressions: expressions, condition: condition))
+        }
+        // Not in Django either, whose `CreateModel.reduce` does it and whose state does not.
+        if orderWithRespectTo == oldName {
+            orderWithRespectTo = newName
         }
         // The column follows the field unless the field names its column.
         if let field = fields[newName] {

@@ -42,13 +42,13 @@ package struct MigrationOptimizer {
             var keepTrying = false
             // Compare it to each operation after it.
             for (offset, other) in operations[(index + 1)...].enumerated() {
-                switch operation.reduce(other, appLabel) {
+                switch Self.reduction(of: operation, with: other, appLabel) {
                 case .replace(let result):
                     let inBetween = Array(operations[(index + 1)..<(index + offset + 1)])
                     if right {
                         newOperations += inBetween
                         newOperations += result
-                    } else if inBetween.allSatisfy({ $0.reduce(other, appLabel).isOptimizeThrough }) {
+                    } else if inBetween.allSatisfy({ Self.reduction(of: $0, with: other, appLabel).isOptimizeThrough }) {
                         // Perform a left reduction if all of the in-between operations can optimize
                         // through other.
                         newOperations += result
@@ -77,6 +77,26 @@ package struct MigrationOptimizer {
             }
         }
         return (newOperations, false)
+    }
+}
+
+extension MigrationOptimizer {
+    /// `operation.reduce(other)`, with one answer put right that Django's operations get wrong.
+    ///
+    /// An operation and a `RenameField` behind it may change places only if the operation names
+    /// neither the field that is renamed nor the name it gets. Django asks the rename whether it
+    /// refers to the operation's own field, which misses an operation that names the renamed field
+    /// from elsewhere: a generated column that uses it, or a foreign key that points at it. Moved
+    /// behind the rename, such an operation would name a field that is gone.
+    private static func reduction(of operation: any MigrationOperation, with other: any MigrationOperation,
+                                  _ appLabel: String) -> Reduction {
+        let reduction = operation.reduce(other, appLabel)
+        guard reduction.isOptimizeThrough, let rename = other as? RenameField else {
+            return reduction
+        }
+        let namesTheField = operation.referencesField(rename.modelName, rename.oldName, appLabel)
+            || operation.referencesField(rename.modelName, rename.newName, appLabel)
+        return namesTheField ? .blocked : .optimizeThrough
     }
 }
 

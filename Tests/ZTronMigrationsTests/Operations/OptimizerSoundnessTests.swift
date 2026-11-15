@@ -35,8 +35,6 @@ struct GeneratedOperations {
 ///    whether the rename references the model of the operation: `CreateModel(A)`,
 ///    `CreateModel(R)` with a key to `A`, `RenameModel(A, B)` becomes `CreateModel(B)`,
 ///    `CreateModel(R)` with a key to `A`.
-///  - The field that `order_with_respect_to` names is not renamed. Django's
-///    `ProjectState.rename_field` leaves the option alone and `CreateModel.reduce` renames it.
 ///  - `AlterConstraint` alters the last constraint of its model. Django's `CreateModel.reduce` moves
 ///    an altered constraint to the end of the list, `ProjectState.alter_constraint` keeps its place.
 ///    The constraint is altered into itself: the operation is for what is not part of the schema,
@@ -52,8 +50,8 @@ struct GeneratedOperations {
 /// `index_together` covered the field is not used again on that model, and a column named with
 /// `column(_:)` gets a name of its own. Either would create an index under a name that is taken.
 ///
-/// A foreign key points at a primary key, and no column is generated. A key to a named field, and a
-/// generated column, pass the `RenameField` of the field they name as the second pattern does.
+/// A foreign key points at a primary key, and no column is generated. What a key to a named field
+/// and a generated column do when the field they name is renamed is in `OperationsIntegrationTests`.
 final class OperationListGenerator {
     enum Trait {
         /// A model has `index_together` at some point.
@@ -588,7 +586,7 @@ extension OperationListGenerator {
 
     private func renameField() -> (any MigrationOperation)? {
         guard let model = someModel(),
-              let name = someName(model.fields.names.filter({ $0 != model.orderWithRespectTo })),
+              let name = someName(model.fields.names),
               let newName = pick(freeFieldNames(model)) else {
             return nil
         }
@@ -787,7 +785,9 @@ class OptimizerSoundnessTests: ModelOperationTestCase {
             }
         }
         assertNone(failures)
-        XCTAssertEqual(4415, compared)
+        // The number is pinned so that a generator or an optimizer that changes which lists are
+        // compared says so.
+        XCTAssertEqual(4408, compared)
     }
 
     /// What tells the schema the optimized operations build from the schema the generated ones build.

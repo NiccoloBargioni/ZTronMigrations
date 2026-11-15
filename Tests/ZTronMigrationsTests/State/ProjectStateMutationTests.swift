@@ -160,8 +160,8 @@ class ProjectStateMutationTests: XCTestCase {
         // Django leaves both alone; SQLite renames the column in both, and the state says what the table says.
         XCTAssertEqual(["tool", "-ordinal"], model.indexes.first?.fields)
         XCTAssertEqual(.unique("gallery_position_uniq", "ordinal"), model.constraints.first)
-        // An option without a schema effect stays as it is, as in Django.
-        XCTAssertEqual("position", model.orderWithRespectTo)
+        // So does the option, which Django's state leaves alone and its `CreateModel.reduce` renames.
+        XCTAssertEqual("ordinal", model.orderWithRespectTo)
     }
 
     func test_renameField_renamesTheColumnInTheSQLOfTheModel() throws {
