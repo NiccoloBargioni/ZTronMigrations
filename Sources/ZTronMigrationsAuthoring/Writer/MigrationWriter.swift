@@ -97,8 +97,10 @@ package struct MigrationWriter {
         calls += migration.replaces.filter { $0.app != migration.appLabel }.map {
             ".replacing(\(SwiftSource.string($0.name)), in: \(SwiftSource.string($0.app)))"
         }
-        if let initial = migration.initial {
-            calls.append(initial ? ".initial()" : ".initial(false)")
+        // As in Django's writer, only `initial = True` is written: the autodetector marks every
+        // migration of an app that already has some as not initial, which says nothing new.
+        if migration.initial == true {
+            calls.append(".initial()")
         }
         calls += migration.dependencies.map { dependency in
             switch dependency {

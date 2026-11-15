@@ -272,14 +272,14 @@ class MigrationWriterTests: XCTestCase {
             """, try writer(migration, header: false).source())
     }
 
-    func test_source_writesAnExplicitNonInitialAndAnEmptyMigration() throws {
+    func test_source_writesAnEmptyMigrationAndLeavesNotInitialUnsaid() throws {
+        // Django's writer writes `initial = True` and nothing else.
         XCTAssertEqual("""
             import SQLite
             import ZTronMigrations
 
             extension ZTronSchema {
                 static let migration0002Empty = Migration("0002_empty")
-                    .initial(false)
             }
 
             """, try writer(Migration("0002_empty").initial(false), header: false).source())
