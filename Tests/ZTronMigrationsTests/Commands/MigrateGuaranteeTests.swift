@@ -70,8 +70,10 @@ class MigrateGuaranteeTests: MigrationTestCase {
         try Library.migrator.migrate(db, "migrations", to: "0001")
         XCTAssertEqual(afterInitial, try schemaSnapshot())
         try Library.migrator.migrate(db, "migrations", to: "zero")
-        // Only the history table remains.
-        XCTAssertEqual(empty, try schemaSnapshot().filter { !$0.contains("ztron_migrations") })
+        // Only the history table remains, and the table SQLite keeps for AUTOINCREMENT, which cannot be dropped.
+        XCTAssertEqual(empty, try schemaSnapshot().filter {
+            !$0.contains("ztron_migrations") && !$0.contains("sqlite_sequence")
+        })
     }
 
     // Design P4: a launch with nothing to migrate costs a few read statements and writes nothing.
