@@ -419,11 +419,35 @@ struct ZombieTronApp: App {
 |---|---|
 | `MigrationGate` | a view that migrates when it appears, shows progress, then its content; `.progress { }` and `.failure { }` replace the default views |
 | `.migrated(by:on:)` | the same as a view modifier, with the default views |
-| `MigrationRunner` | the `ObservableObject` behind the gate, for a custom interface: `phase`, `run()`, `retry()` |
-| `MigrationList` | a list of every app's migrations with their applied state, for a debug screen |
-| `MigrationDatabase` | the boundary protocol that hands the runner a connection; `DatabaseFile` is the conformance for a file |
+| `MigrationRunner` | the `ObservableObject` behind the gate, for a custom interface: `phase` (`idle`, `migrating`, `finished`, `failed`) and `run()`, which also retries after a failure |
+| `MigrationProgress` | what a progress view shows: `plan`, `completed`, `current`, `fraction`, `title` |
+| `MigrationList`, `MigrationRow` | a list of every app's migrations with their applied state, for a debug screen |
+| `MigrationDatabase` | the boundary protocol that hands the runner a connection; `DatabaseFile` opens a file on first use and confines the connection to a queue of its own |
 
 Views read the runner from the environment with `@EnvironmentObject`.
+
+A SQLite.swift `Connection` belongs to one thread, so the interface never holds it. It asks a
+`MigrationDatabase` to run work with the connection and awaits the result; the same value
+serves the app afterwards:
+
+```swift
+let database = DatabaseFile(path)
+let count = try await database.withConnection { db in try db.scalar("SELECT count(*) FROM \"GALLERY\"") as? Int64 }
+```
+
+An app that already has a type that owns its connection conforms that type instead:
+
+```swift
+extension Storage: MigrationDatabase {
+    func withConnection<T: Sendable>(_ body: @escaping @Sendable (Connection) throws -> T) async throws -> T {
+        try await perform { connection in try body(connection) }
+    }
+}
+```
+
+SwiftUI and SQLite.swift both export types called `View`, `Table` and `Binding`. A file that
+builds views needs `ZTronMigrationsUI` and `ZTronMigrations` only, so the clash does not arise
+there; keep the schema declarations, which import `SQLite`, in files of their own.
 
 
 ## Authoring Migrations
