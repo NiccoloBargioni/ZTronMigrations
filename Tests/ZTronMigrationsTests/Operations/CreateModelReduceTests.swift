@@ -256,6 +256,28 @@ class CreateModelReduceTests: ModelOperationTestCase {
         )
     }
 
+    /// A check names a column where Django's names a field, so when `AlterField` moves the field
+    /// to another column the SQL of the merged `CreateModel` has to follow, as the state's does.
+    func test_createModel_absorbingAlterField_renamesTheColumnInItsSQL() throws {
+        let mass = SQLite.Expression<Int>("mass")
+        let create = CreateModel(model: Model("Foo").field("weight", .integer())
+            .check("foo_weight_gte_0", weight >= 0)
+            .index(Index("foo_heavy_idx", on: "weight").where(weight > 5)))
+        let alter = AlterField(modelName: "Foo", name: "weight", field: .integer().column("mass"))
+        let merged = CreateModel(model: Model("Foo").field("weight", .integer().column("mass"))
+            .check("foo_weight_gte_0", mass >= 0)
+            .index(Index("foo_heavy_idx", on: "weight").where(mass > 5)))
+        assertOptimizesTo([create, alter], [merged])
+        XCTAssertEqual(try makeState("migrations", after: [create, alter]), try makeState("migrations", after: [merged]))
+        // The editor refuses a check that names a column the table does not have.
+        try apply("migrations", [merged])
+        XCTAssertEqual(["id", "mass"], try columnNames("migrations_foo"))
+        assertViolatesConstraint("INSERT INTO migrations_foo (mass) VALUES (-1)")
+        // Going back to the column named after the field takes the SQL back as well.
+        let back = AlterField(modelName: "Foo", name: "weight", field: .integer())
+        assertOptimizesTo([merged, back], [create])
+    }
+
     // Django: test_create_model_rename_field
     func test_createModel_absorbsRenameField() {
         assertOptimizesTo(

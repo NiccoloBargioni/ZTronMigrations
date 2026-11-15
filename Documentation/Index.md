@@ -711,7 +711,9 @@ Applying
 Optimizing
 
   - A `createModel` that absorbs a `renameField` also renames the field inside a composite
-    primary key and inside foreign key constraints, so the merged state equals the unmerged one.
+    primary key and inside foreign key constraints, and one that absorbs an `alterField` to
+    another column renames that column in the model's SQL, so the merged state equals the
+    unmerged one.
   - An operation that carries a composite primary key counts as referring to the key's fields.
 
 Authoring
