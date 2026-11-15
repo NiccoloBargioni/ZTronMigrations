@@ -190,8 +190,9 @@ extension ProjectState {
     }
 }
 
-private extension Model {
-    /// Sets or, with `nil`, removes an option by its Django name.
+extension Model {
+    /// Sets or, with `nil`, removes an option by its Django name. `CreateModel` uses it too, when it
+    /// absorbs an `AlterModelOptions`.
     mutating func setOption(_ key: String, _ value: OptionValue?) {
         if key == "managed" {
             managed = value.map(\.isTruthy) ?? true

@@ -236,9 +236,10 @@ extension ProjectState {
     }
 }
 
-private extension Model {
+extension Model {
     // Django: django.db.migrations.state.ProjectState.rename_field, the fixes inside the field's own model
-    /// Renames a field wherever this model refers to it by name.
+    /// Renames a field wherever this model refers to it by name. `CreateModel` uses it too, when it
+    /// absorbs a `RenameField`.
     mutating func renameFieldReferences(_ oldName: String, to newName: String) {
         func renamed(_ names: [String]) -> [String] {
             names.map { $0 == oldName ? newName : $0 }
