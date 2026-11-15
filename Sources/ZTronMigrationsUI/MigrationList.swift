@@ -51,7 +51,7 @@ public struct MigrationList: View {
     }
 
     /// The statuses grouped by app, keeping the order they arrive in.
-    package static func sections(_ statuses: [MigrationStatus]) -> [(app: String, statuses: [MigrationStatus])] {
+    package nonisolated static func sections(_ statuses: [MigrationStatus]) -> [(app: String, statuses: [MigrationStatus])] {
         var sections = [(app: String, statuses: [MigrationStatus])]()
         for status in statuses {
             if let index = sections.firstIndex(where: { $0.app == status.key.app }) {
@@ -92,7 +92,7 @@ public struct MigrationRow: View {
     }
 
     /// The SF Symbol for a mark.
-    package static func symbol(_ mark: MigrationStatus.Mark) -> String {
+    package nonisolated static func symbol(_ mark: MigrationStatus.Mark) -> String {
         switch mark {
         case .applied:
             "checkmark.circle.fill"
@@ -104,7 +104,7 @@ public struct MigrationRow: View {
     }
 
     /// The name, followed by Django's note for a squash.
-    package static func title(_ status: MigrationStatus) -> String {
+    package nonisolated static func title(_ status: MigrationStatus) -> String {
         status.replacedCount > 0
             ? "\(status.key.name) (\(status.replacedCount) squashed migrations)"
             : status.key.name
