@@ -257,20 +257,26 @@ Migration("0003_gallery_cleanup")
     .after("0002_gallery_rating")
     .renameField("Gallery", "position", to: "ordinal")
     .addIndex("Gallery", Index("gallery_tool_ordinal_idx", on: "tool", "ordinal"))
-    .removeField("Gallery", "assetsImageName")
+    .removeField("Gallery", "rating")
 ```
 
 On SQLite an operation becomes a direct statement where SQLite has one (`ADD COLUMN`,
 `DROP COLUMN`, `RENAME COLUMN`, `CREATE INDEX`) and a table remake otherwise, by Django's rules.
 A remake keeps the triggers and views that depend on the table.
 
+A renamed column is renamed everywhere the model mentions it: in its indexes and unique
+constraints, and in the SQL of checks, of index conditions and of generated columns. The check
+`position >= 0` of the example above reads `"ordinal" >= 0` after the migration, in the
+database and in the state. A column that such SQL still mentions cannot be removed: the editor
+refuses with the name of the constraint or index, which has to be removed first.
+
 ### Running SQL and Swift
 
 ```swift
 Migration("0004_backfill")
     .after("0003_gallery_cleanup")
-    .runSQL("UPDATE \"GALLERY\" SET \"rating\" = 0 WHERE \"rating\" IS NULL", reverse: "")
-    .runSQL("UPDATE \"GALLERY\" SET \"rating\" = ? WHERE \"name\" = ?", [5, "intro"], reverse: "")
+    .runSQL("UPDATE \"GALLERY\" SET \"ordinal\" = 0 WHERE \"ordinal\" IS NULL", reverse: "")
+    .runSQL("UPDATE \"GALLERY\" SET \"ordinal\" = ? WHERE \"name\" = ?", [5, "intro"], reverse: "")
     .runSwift(MigrationCode("Backfill.ordinals", Backfill.ordinals), reverse: .noop)
 ```
 
@@ -298,7 +304,8 @@ which runs just the same but cannot be written to a file.
 `.separate(database:state:)` takes two `Operations` lists:
 
 ```swift
-.separate(database: Operations().runSQL("ALTER TABLE \"GALLERY\" ADD COLUMN \"rating\" REAL"),
+.separate(database: Operations().runSQL("ALTER TABLE \"GALLERY\" ADD COLUMN \"rating\" REAL",
+                                        reverse: "ALTER TABLE \"GALLERY\" DROP COLUMN \"rating\""),
           state: Operations().addField("Gallery", "rating", Field(Double.self).null()))
 ```
 
@@ -308,8 +315,16 @@ The statement comes from the fork's builders (`Table.createTrigger`, `View.creat
 return a `String`:
 
 ```swift
-.createTrigger("forbid_label_on_video", on: "Label", forbidLabelOnVideoSQL, dependsOn: ["VisualMedia"])
-.createView("gallery_summary", gallerySummarySQL, dependsOn: ["Gallery"])
+let galleries = Table("GALLERY")
+let forbidEmptyNameSQL = galleries.createTrigger("forbid_empty_name", .before, .insert, when: NEW[name] == "") {
+    raise(.abort, "a gallery needs a name")
+}
+let gallerySummarySQL = View("gallery_summary").create(galleries.select(name, ordinal))
+
+Migration("0005_extras")
+    .after("0004_backfill")
+    .createTrigger("forbid_empty_name", on: "Gallery", forbidEmptyNameSQL)
+    .createView("gallery_summary", gallerySummarySQL, dependsOn: ["Gallery"])
 ```
 
 `dependsOn` is a declaration used to order generated operations. Nothing is parsed out of
@@ -351,6 +366,12 @@ commands.
 
 `migrate` and `plan` return the steps as `[MigrationStep]`; an empty plan means the database is
 up to date, which is what `migrate --check` tests. `show`, `showPlan` and `sql` return text.
+
+`status` returns one `MigrationStatus` per migration: its key, its mark (`applied`, `pending`,
+or `softApplied` for a squash that only needs recording), when it was applied and how many
+migrations it squashes. Apps come in alphabetical order and each app's migrations from oldest
+to newest, as `showmigrations` lists them. `prune` returns the keys whose history rows it
+deleted, and refuses while a registered squash still lists them.
 
 Each atomic migration runs in one transaction together with its history row. If it fails, the
 schema, the rows and the history are exactly as they were. Call `migrate` outside
@@ -495,16 +516,45 @@ anything is written, and refused if it does not apply.
 | `author.merging()` | `--merge` |
 | `author.updating()` | `--update` |
 | `author.withoutHeader()` | `--no-header` |
-| `try author.makeMigrations(checking: db)` | also runs the history consistency check `makemigrations` does against a database |
-| `try author.hasChanges()` | `makemigrations --check` |
+| `try author.makeMigrations(checking: db)` | first checks the history of a database for consistency, as `makemigrations` does; with `updating()` the database also says what is applied |
+| `try author.hasChanges()` | `makemigrations --check`; writes nothing and asks nobody |
 | `author.questioner(_:)` | answers the questions; non-interactive by default, `InteractiveQuestioner()` asks on the terminal |
 | `author.files(_:)` | where files go; the directories given to `writing(_:to:extending:)` by default, `MemoryFiles()` in a test |
-| `try author.rehearse()` | applies and unapplies every registered migration on an in-memory database, for a unit test |
+| `try author.rehearse()` | applies every registered migration to an in-memory database, for a unit test |
 | `author.output(_:verbosity:)` | prints what `manage.py makemigrations` prints |
 
+`makeMigrations` returns the keys of the migrations it wrote, or would write under `dryRun()`.
 A migration is written as one Swift file, in the chained form shown above, as an extension of
 the type named by `extending:`. `Migrations.swift` in the same directory lists the app's
 migrations in order and is rewritten on every write.
+
+**What is compared.** The models, triggers and views declared on the migrator are compared
+with the state the registered migrations produce. Declare the models of every app that has
+migrations: an app with migrations and no declared models reads as an app whose tables were
+all removed.
+
+**Initial migrations.** An app registered without any migration (`.models("ztron", ...)` alone)
+gets `0001_initial`. An app registered with `unmigrated(_:_:)` gets one only when it is named,
+as in `makeMigrations("legacy")`.
+
+**Questions.** Without a questioner nobody is asked: a rename reads as a removal and an
+addition, and a new `NOT NULL` column without a default ends the call with
+`MigrationError.command` and exit code 3, as `--no-input` does. `InteractiveQuestioner()` asks
+with Django's prompts and takes a one-off default as one SQL literal. Under `dryRun()` a
+questioner that asks is not asked for defaults.
+
+**Merging.** `merging()` writes `<number>_merge_<leaf names>` for every app with more than one
+leaf migration, after printing what each branch does. A questioner that asks is asked first;
+without one the merge is written, as with `--merge --no-input`.
+
+**Updating.** `updating()` folds the changes into the app's latest migration, optimizes it,
+writes it under a new name and deletes the old file. It refuses a squash, a migration another
+one depends on, and (when `checking:` names a database) a migration that is applied.
+
+**Rehearsal.** Whatever `makeMigrations`, `squash` and `optimize` produce is first applied to an
+in-memory database built from the state it starts from; `runSQL` and `runSwift` are skipped,
+because they are about rows that are not there. A migration that does not apply is reported
+with the operation that failed, and nothing is written.
 
 ### Squashing and Optimizing
 
@@ -515,7 +565,9 @@ try author.optimize("ztron", "0003")                        // optimizemigration
 ```
 
 `author.withoutOptimizing()` is `--no-optimize`, `author.named(_:)` is `--squashed-name`, and
-`author.dryRun().optimize(_:_:)` is `optimizemigration --check`.
+`author.dryRun().optimize(_:_:)` is `optimizemigration --check`. `squash` returns the key of the
+migration it wrote and refuses to overwrite one that exists; `optimize` returns whether there
+was anything to optimize. Only the command line asks "Do you wish to proceed?".
 
 ### The Command Line
 
@@ -534,6 +586,26 @@ swift run MyAppMigrations makemigrations --dry-run
 swift run MyAppMigrations migrate ztron 0003
 swift run MyAppMigrations showmigrations --plan
 ```
+
+| Command | Arguments and flags |
+|---|---|
+| `migrate` | `[app_label] [migration_name]`, `--database`, `--fake`, `--fake-initial`, `--plan`, `--run-syncdb`, `--check`, `--prune`, `--noinput` |
+| `showmigrations` | `[app_label ...]`, `--database`, `--list` / `-l`, `--plan` / `-p` |
+| `sqlmigrate` | `app_label migration_name`, `--database`, `--backwards` |
+| `makemigrations` | `[app_label ...]`, `--dry-run`, `--merge`, `--empty`, `--noinput`, `--name` / `-n`, `--no-header`, `--check`, `--scriptable`, `--update` |
+| `squashmigrations` | `app_label [start_migration_name] migration_name`, `--no-optimize`, `--noinput`, `--squashed-name`, `--no-header` |
+| `optimizemigration` | `app_label migration_name`, `--check` |
+
+Every command also takes `--verbosity` / `-v` (0 to 3, 1 by default), `--no-color`,
+`--force-color` and `--help` / `-h`. `--database` picks a connection of the `databases`
+dictionary by its alias.
+
+The exit code is Django's: 0 for success, 1 for a `CommandError` (printed on standard error as
+`CommandError: ...`) and for `--check` when there is something to do, 2 for a command line that
+does not parse and for an unknown app given to `showmigrations` or `makemigrations`, and 3 when
+a questioner gave up. `migrate` ends with
+Django's hint when the declared models have changes that no migration reflects yet, and
+`makemigrations --scriptable` prints only the paths of the files it wrote on standard output.
 
 
 ## Boundary Protocols
@@ -556,20 +628,59 @@ The package meets the outside world through protocols, each with one job.
 
 Behaviour follows Django 6.1.3 on its `sqlite3` backend. The deliberate differences:
 
-  - Dependencies are declared by the client. Django's derivation from relations is available
-    as `inferringDependencies()` and is off by default.
-  - Migrations and models are registered in code instead of being discovered on disk.
+Declaring and loading
+
+  - Migrations and models are registered in code instead of being discovered on disk. Whether
+    an app without migrations gets an initial one is read from the registry, where Django's
+    questioner looks for an empty migrations package.
+  - A foreign key field's column is named after the field, not `<field>_id`.
+  - A model without a primary key gets `"id" integer PRIMARY KEY AUTOINCREMENT`; there is no
+    `DEFAULT_AUTO_FIELD` setting, because a different key is simply declared.
+  - `validate()` also rejects what Django leaves to the database or to Python: a SQL fragment
+    whose `?` do not match its bindings, a foreign key constraint whose column lists differ in
+    length, and field names that collide after an optimizer merge.
+  - The history table is `ztron_migrations` by default, and the minimum SQLite is 3.35.0.
+
+Applying
+
   - The schema editor works on model states; there is no ORM underneath.
   - For an atomic migration the history row is written inside the migration's transaction.
   - When a migration body throws, the editor rolls back and rethrows that error.
   - On exit the editor restores `foreign_keys` and `legacy_alter_table` to what they were.
   - A table remake preserves the triggers and views that depend on the table.
   - DDL clause order follows the fork's builder.
-  - A foreign key field's column is named after the field, not `<field>_id`.
-  - A model without a primary key gets `"id" integer PRIMARY KEY AUTOINCREMENT`; there is no
-    `DEFAULT_AUTO_FIELD` setting, because a different key is simply declared.
+  - `renameModel` remakes each table that refers to the renamed one once, from the new state,
+    instead of altering it field by field, and leaves alone a referring model that is unmanaged,
+    swapped out or routed to another database.
+  - Undoing `deleteModel` brings the indexes of `indexTogether` back with the table.
+  - `renameField`, and an `alterField` that moves a field to another column, rename the column in
+    the model's indexes, unique constraints and SQL (checks, index conditions and expressions,
+    generated columns), as SQLite does in the table. Django leaves them to a `RemoveIndex` or
+    `RemoveConstraint` before and an `AddIndex` or `AddConstraint` after.
+  - SQL that names a column the table does not have is refused when the table or index is
+    written. SQLite would read the quoted name as a string and accept it.
+
+Optimizing
+
+  - A `createModel` that absorbs a `renameField` also renames the field inside a composite
+    primary key and inside foreign key constraints, so the merged state equals the unmerged one.
+  - An operation that carries a composite primary key counts as referring to the key's fields.
+
+Authoring
+
+  - Dependencies are declared by the client. Django's derivation from relations is available
+    as `inferringDependencies()` and is off by default.
+  - `makemigrations`, `squashmigrations` and `optimizemigration` rehearse their output on an
+    in-memory database before writing it.
   - The interactive questioner asks for a SQL literal where Django asks for a Python expression.
-  - `makemigrations` rehearses its output on an in-memory database before writing it.
-  - The history table is `ztron_migrations` by default, and the minimum SQLite is 3.35.0.
-  - Not ported, because their only consumer is the ORM: managers, proxy models, implicit
-    many-to-many tables, `auto_now`, validation messages.
+  - A migration name given with `named(_:)` must be an identifier; the message does not say
+    "Python identifier".
+  - Messages that name `python manage.py <command>` name `<command>`.
+  - Migrations are written as Swift source in the chained form, one file each, with a
+    `Migrations.swift` index per app. Code is written by the name it was given
+    (`MigrationCode("Backfill.ordinals", ...)`); an anonymous closure cannot be written.
+  - `updating()` learns what is applied from the database given to `makeMigrations(checking:)`.
+  - An expression index is described by its SQL (`abs("weight")`), not by a Python expression.
+
+Not ported, because their only consumer is the ORM: managers, proxy models, implicit
+many-to-many tables, `auto_now`, validation messages.

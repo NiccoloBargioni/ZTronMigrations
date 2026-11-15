@@ -283,6 +283,44 @@ extension SchemaEditor {
     }
 }
 
+// MARK: - Columns named by SQL
+
+extension SchemaEditor {
+    // Django: the FieldError ("Cannot resolve keyword ... into field") of an expression that names a missing field
+    /// Refuses SQL that names a column the table does not have.
+    ///
+    /// SQLite reads a double-quoted name that matches no column as a string, so a check that names
+    /// a column which was removed would be accepted and never fail. The fragments the DSL builds
+    /// quote every column, which is what this goes by.
+    ///
+    /// - Parameters:
+    ///   - fragment: The SQL of a check, of an index or of a generated column.
+    ///   - fields: The fields of the table that is being written.
+    ///   - model: The model, for the message.
+    ///   - what: What the fragment belongs to, for the message.
+    /// - Throws: `MigrationError.invalid` naming the column and what mentions it.
+    func requireColumns(of fragment: SQLFragment, in fields: FieldList, of model: Model, _ what: String) throws {
+        let columns = fields.pairs.filter { $0.field.isConcrete }.map { $0.field.column(named: $0.name) }
+        let known = Set(columns.map { $0.lowercased() })
+        let tokens = SQLTokenizer.tokens(fragment.template).filter { $0.kind != .whitespace && $0.kind != .comment }
+        for (index, token) in tokens.enumerated() where token.kind == .identifier {
+            guard let name = token.name, !known.contains(name) else {
+                continue
+            }
+            // The qualifier of `"table"."column"` and the name of a collation are not columns.
+            let isQualifier = index + 1 < tokens.count && tokens[index + 1].text == "."
+            let isCollation = index > 0 && tokens[index - 1].name == "collate"
+            if isQualifier || isCollation {
+                continue
+            }
+            throw MigrationError.invalid(
+                "Cannot resolve \(token.text) in \(what) of \(model.label): the table has no such column. " +
+                    "Choices are: \(columns.joined(separator: ", "))."
+            )
+        }
+    }
+}
+
 // MARK: - Foreign key check
 
 extension SchemaEditor {

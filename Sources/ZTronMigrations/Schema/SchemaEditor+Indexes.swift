@@ -67,6 +67,9 @@ extension SchemaEditor {
     /// The statement that creates a declared index.
     func indexStatement(_ model: Model, _ index: Index, in fields: FieldList) throws -> DeferredStatement {
         let orders = index.fieldsOrders
+        for fragment in index.expressions + (index.condition.map { [$0] } ?? []) {
+            try requireColumns(of: fragment, in: fields, of: model, "the index \(pythonRepr(index.name))")
+        }
         return DeferredStatement(
             table: model.tableName,
             name: .fixed(index.name),
@@ -82,7 +85,10 @@ extension SchemaEditor {
     /// unique constraint with a condition or expressions otherwise.
     func uniqueStatement(_ model: Model, _ names: [String], in fields: FieldList, name: String? = nil,
                          expressions: [SQLFragment] = [], condition: SQLFragment? = nil) throws -> DeferredStatement {
-        DeferredStatement(
+        for fragment in expressions + (condition.map { [$0] } ?? []) {
+            try requireColumns(of: fragment, in: fields, of: model, "the unique constraint \(pythonRepr(name ?? ""))")
+        }
+        return DeferredStatement(
             table: model.tableName,
             name: name.map { .fixed($0) } ?? .generated(suffix: "_uniq"),
             columns: try names.map { try columnName($0, in: fields, of: model) },

@@ -51,6 +51,22 @@ package struct SQLFragment: Hashable, Sendable, Expressible, CustomStringConvert
         return result
     }
 
+    /// The fragment with the identifier tokens that name the column `old` naming `new` instead, which
+    /// is what SQLite does to the SQL of a table when one of its columns is renamed. A bare word in
+    /// front of `(` is a function, and is left alone.
+    package func renaming(_ old: String, to new: String) -> SQLFragment {
+        let folded = old.lowercased()
+        let tokens = SQLTokenizer.tokens(template)
+        let renamed = tokens.enumerated().map { index, token -> String in
+            guard token.name == folded else {
+                return token.text
+            }
+            let next = tokens[(index + 1)...].first { $0.kind != .whitespace && $0.kind != .comment }
+            return token.kind == .word && next?.text == "(" ? token.text : quoteName(new)
+        }
+        return SQLFragment(sql: renamed.joined(), bindings)
+    }
+
     package var description: String {
         sql
     }

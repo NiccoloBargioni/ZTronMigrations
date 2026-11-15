@@ -34,7 +34,11 @@ extension SchemaEditor {
                      deleting: String? = nil, altering: [FieldAlteration] = []) throws {
         let table = model.tableName
         let (fields, mapping, renames) = remakeBody(model, creating: creating, deleting: deleting, altering: altering)
-        let remade = Self.remadeModel(model, fields: fields, deleting: deleting, renames: renames)
+        var remade = Self.remadeModel(model, fields: fields, deleting: deleting, renames: renames)
+        // A column that changes its name takes the SQL that mentions it along.
+        for (oldName, old, newName, new) in altering {
+            remade.renameColumnReferences(old.column(named: oldName), to: new.column(named: newName))
+        }
         // Self-referential fields must resolve to the new definition, under the table's final name.
         let resolution = Self.replacing(remade, in: state)
         var renamed = remade

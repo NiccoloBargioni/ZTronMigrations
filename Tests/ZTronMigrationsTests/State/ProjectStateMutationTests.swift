@@ -150,16 +150,54 @@ class ProjectStateMutationTests: XCTestCase {
         XCTAssertEqual(["page", "title"], try state.model("ztron", "tool").fields.names)
     }
 
-    func test_renameField_leavesIndexesAndOtherConstraintsAlone() throws {
+    func test_renameField_takesIndexesAndConstraintsAlong() throws {
         var state = makeState()
-        try state.addIndex("ztron", "gallery", Index("gallery_position_idx", on: "position"))
+        try state.addIndex("ztron", "gallery", Index("gallery_position_idx", on: "tool", "-position"))
         try state.addConstraint("ztron", "gallery", .unique("gallery_position_uniq", "position"))
         try state.alterModel("ztron", "gallery") { $0.orderWithRespectTo = "position" }
         try state.renameField("ztron", "gallery", "position", "ordinal")
         let model = try gallery(state)
-        XCTAssertEqual(["position"], model.indexes.first?.fields)
-        XCTAssertEqual(.unique("gallery_position_uniq", "position"), model.constraints.first)
+        // Django leaves both alone; SQLite renames the column in both, and the state says what the table says.
+        XCTAssertEqual(["tool", "-ordinal"], model.indexes.first?.fields)
+        XCTAssertEqual(.unique("gallery_position_uniq", "ordinal"), model.constraints.first)
+        // An option without a schema effect stays as it is, as in Django.
         XCTAssertEqual("position", model.orderWithRespectTo)
+    }
+
+    func test_renameField_renamesTheColumnInTheSQLOfTheModel() throws {
+        let position = SQLite.Expression<Int>("position")
+        var state = makeState()
+        try state.addConstraint("ztron", "gallery", .check("gallery_position_gte_0", position >= 0))
+        try state.addConstraint("ztron", "gallery", .unique("gallery_active_uniq", ["tool"], where: position > 1))
+        try state.addIndex("ztron", "gallery", Index("gallery_shifted_idx", expressions: position + 5).where(position < 9))
+        try state.addField("ztron", "gallery", "double", .generated(position * 2, as: .integer()), preserveDefault: true)
+        try state.renameField("ztron", "gallery", "position", "ordinal")
+        let model = try gallery(state)
+        let ordinal = SQLite.Expression<Int>("ordinal")
+        XCTAssertEqual([.check("gallery_position_gte_0", ordinal >= 0),
+                        .unique("gallery_active_uniq", ["tool"], where: ordinal > 1)], model.constraints)
+        XCTAssertEqual([Index("gallery_shifted_idx", expressions: ordinal + 5).where(ordinal < 9)], model.indexes)
+        XCTAssertEqual(SQLFragment(ordinal * 2), model.fields["double"]?.generated?.expression)
+    }
+
+    func test_renameField_leavesTheSQLAloneWhenTheFieldNamesItsColumn() throws {
+        let position = SQLite.Expression<Int>("pos")
+        var state = makeState()
+        try state.addField("ztron", "gallery", "rank", Field(Int.self).column("pos"), preserveDefault: true)
+        try state.addConstraint("ztron", "gallery", .check("gallery_pos_gte_0", position >= 0))
+        try state.renameField("ztron", "gallery", "rank", "ordinal")
+        XCTAssertEqual([.check("gallery_pos_gte_0", position >= 0)], try gallery(state).constraints)
+        // Moving the field to another column is what renames it in the SQL.
+        try state.alterField("ztron", "gallery", "ordinal", Field(Int.self).column("place"), preserveDefault: true)
+        XCTAssertEqual([.check("gallery_pos_gte_0", SQLite.Expression<Int>("place") >= 0)], try gallery(state).constraints)
+    }
+
+    func test_fragmentRenaming_goesByIdentifierTokens() {
+        let fragment = SQLFragment(sql: "date(\"date\") > date(?) AND [Date] != 'date' AND date IS NOT NULL", ["2026-01-01"])
+        // The function keeps its name; the column is renamed however it is written; the string is not touched.
+        XCTAssertEqual(SQLFragment(sql: "date(\"day\") > date(?) AND \"day\" != 'date' AND \"day\" IS NOT NULL", ["2026-01-01"]),
+                       fragment.renaming("date", to: "day"))
+        XCTAssertEqual(fragment, fragment.renaming("other", to: "day"))
     }
 
     // MARK: - Options

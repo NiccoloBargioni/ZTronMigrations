@@ -89,21 +89,15 @@ package struct DeferredStatement: Equatable, Sendable {
     }
 
     // Django: Statement.rename_column_references
+    /// Renames a column of the statement's table. Unlike Django, whose condition is text by then, the
+    /// condition of a partial index is renamed too.
     package mutating func renameColumnReferences(_ table: String, _ old: String, _ new: String) {
         guard self.table == table else {
             return
         }
         columns = columns.map { $0 == old ? new : $0 }
-        expressions = expressions.map { Self.renaming(old, to: new, in: $0) }
-    }
-
-    /// Rewrites the identifier tokens of a fragment that name `old`.
-    private static func renaming(_ old: String, to new: String, in fragment: SQLFragment) -> SQLFragment {
-        let folded = old.lowercased()
-        let template = SQLTokenizer.tokens(fragment.template).map { token in
-            token.name == folded ? quoteName(new) : token.text
-        }.joined()
-        return SQLFragment(sql: template, fragment.bindings)
+        expressions = expressions.map { $0.renaming(old, to: new) }
+        condition = condition?.renaming(old, to: new)
     }
 
     // Django: Statement.__str__
