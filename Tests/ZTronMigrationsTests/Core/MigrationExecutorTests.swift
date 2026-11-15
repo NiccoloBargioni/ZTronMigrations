@@ -181,6 +181,17 @@ class MigrationExecutorTests: MigrationTestCase {
         }
     }
 
+    func test_migrateAllBackwards_skipsAStepThatIsNotInTheFullPlan() throws {
+        try Library.migrator.migrate(db)
+        let executor = try executor()
+        let stray = Migration("0009_stray").bound(to: "migrations").deleteModel("Author")
+        // Nothing is unapplied, and the state is the one the full plan leads to.
+        let state = try executor.migrateAllBackwards([(stray, true)], executor.migrationPlan([target("migrations", "0002_second")],
+                                                                                           cleanStart: true), fake: false)
+        XCTAssertNotNil(state.models[ModelKey("migrations", "author")])
+        XCTAssertEqual(["migrations_author", "migrations_book"], try schemaTables())
+    }
+
     // Django: ExecutorTests.test_process_callback
     func test_progress_reportsEveryStep() throws {
         var events = [String]()

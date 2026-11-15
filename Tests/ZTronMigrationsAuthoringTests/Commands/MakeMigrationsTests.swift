@@ -275,6 +275,20 @@ class MakeMigrationsTests: XCTestCase {
                        try author(long, verbosity: 0).merging().makeMigrations())
     }
 
+    func test_merging_refusesBranchesThatDoNotCombine() {
+        // Both branches rename the same column, so there is no schema that has both.
+        let clashing = Migrator().app(
+            "ztron",
+            Migration("0001_initial").initial().createModel(tool),
+            Migration("0002_title").after("0001_initial").renameField("Tool", "name", to: "title"),
+            Migration("0002_label").after("0001_initial").renameField("Tool", "name", to: "label")
+        )
+        let text = message { try author(clashing, verbosity: 0).merging().makeMigrations() }
+        XCTAssertTrue(text.hasPrefix("The branches of 'ztron' do not combine into one schema: "), text)
+        XCTAssertTrue(text.hasSuffix(" Nothing was written."), text)
+        XCTAssertEqual([], files.names)
+    }
+
     func test_merging_refusesBranchesWithoutACommonAncestor() {
         let rootless = Migrator().app(
             "ztron",

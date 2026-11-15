@@ -171,7 +171,7 @@ class MigrateVerbTests: MigrationTestCase {
                 .runSQL("INSERT INTO note (id)\nVALUES (?)", [1])
         )
         let forwards = BufferedOutput()
-        try migrator.output(forwards, verbosity: 0).plan(db)
+        _ = try migrator.output(forwards, verbosity: 0).plan(db)
         XCTAssertEqual("""
             Planned operations:
             migrations.0001_initial
@@ -185,7 +185,7 @@ class MigrateVerbTests: MigrationTestCase {
 
         try migrator.migrate(db)
         let backwards = BufferedOutput()
-        try migrator.output(backwards, verbosity: 0).plan(db, "migrations", to: "zero")
+        _ = try migrator.output(backwards, verbosity: 0).plan(db, "migrations", to: "zero")
         XCTAssertEqual("""
             Planned operations:
             migrations.0001_initial
@@ -288,6 +288,17 @@ class MigrateVerbTests: MigrationTestCase {
         XCTAssertEqual([], try onlyInitial.output(nothing).prune(db, "migrations"))
         XCTAssertEqual("Pruning migrations:\n  No migrations to prune.\n", nothing.text)
         assertThrows("No installed app with label 'unknown'.", try onlyInitial.prune(db, "unknown"))
+    }
+
+    // Django: test_commands.MigrateTests.test_migrate_partially_applied_squashed_migration
+    func test_migrate_toAPartiallyAppliedSquashGoesToTheLastMigrationItReplaces() throws {
+        try Library.migrator.migrate(db, "migrations", to: "0001_initial")
+        let squashed = Library.migrator.app("migrations", Migration("0001_squashed_0002_second")
+            .replacing("0001_initial", "0002_second")
+            .createModel(Library.author))
+        let steps = try squashed.migrate(db, "migrations", to: "0001_squashed_0002_second")
+        XCTAssertEqual(["Apply migrations.0002_second"], steps.map(\.description))
+        XCTAssertTrue(try history().contains("migrations.0002_second"))
     }
 
     // Django: test_commands.MigrateTests.test_prune_respect_app_label, squashed variant

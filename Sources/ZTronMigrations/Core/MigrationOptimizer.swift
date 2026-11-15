@@ -23,14 +23,12 @@ package struct MigrationOptimizer {
     package mutating func optimize(_ operations: [any MigrationOperation], _ appLabel: String) -> [any MigrationOperation] {
         iterations = 0
         var operations = operations
-        while true {
-            let (result, changed) = Self.optimizeInner(operations, appLabel)
+        var changed = true
+        while changed {
+            (operations, changed) = Self.optimizeInner(operations, appLabel)
             iterations += 1
-            if !changed {
-                return result
-            }
-            operations = result
         }
+        return operations
     }
 
     // Django: django.db.migrations.optimizer.MigrationOptimizer.optimize_inner

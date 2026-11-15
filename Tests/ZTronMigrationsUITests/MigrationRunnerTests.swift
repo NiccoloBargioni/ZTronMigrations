@@ -216,6 +216,29 @@ class MigrationRunnerTests: XCTestCase {
     }
 
     @MainActor
+    func test_phaseView_handsTheFailureViewARetryThatRunsAgain() async {
+        final class Retry: @unchecked Sendable {
+            var action: (() -> Void)?
+        }
+        let retry = Retry()
+        let runner = MigrationRunner(migrator, on: FlakyDatabase(failures: 1))
+        await runner.run()
+        let view = MigrationPhaseView(runner: runner, content: { Marker(text: "content") },
+                                      progress: { MigrationProgressView($0) },
+                                      failure: { _, action -> Marker in
+                                          retry.action = action
+                                          return Marker(text: "failed")
+                                      })
+        _ = render(view)
+        XCTAssertNotNil(retry.action)
+        retry.action?()
+        for _ in 0..<500 where !runner.isFinished {
+            try? await Task.sleep(nanoseconds: 2_000_000)
+        }
+        XCTAssertEqual("finished 2", describe(runner.phase))
+    }
+
+    @MainActor
     func test_gate_buildsWithDefaultAndCustomViews() {
         let database = DatabaseFile(opening: { try Connection() })
         let gate = MigrationGate(migrator, on: database) { Marker(text: "content") }

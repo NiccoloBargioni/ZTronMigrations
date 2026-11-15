@@ -54,7 +54,7 @@ extension MigrationAuthor {
             let merge = Migration(mergeName(branches.map(\.migration.name))).bound(to: app).with {
                 $0.dependencies = branches.map { .migration($0.migration.key) }
             }
-            try rehearseMerge(merge, loader)
+            try rehearseMerge(merge, of: branches.map(\.migration.key), loader)
             if !isDryRun {
                 // Write the merge migrations file to the disk
                 let location = try store(merge)
@@ -99,16 +99,10 @@ extension MigrationAuthor {
         return parts.joined(separator: "_")
     }
 
-    /// Builds the tables that both branches together produce. A merge migration has no operations
+    /// Builds the tables that the branches together produce. A merge migration has no operations
     /// of its own, so what can fail is the combination: branches that do not combine into one
     /// schema are reported before anything is written.
-    private func rehearseMerge(_ merge: Migration, _ loader: MigrationLoader) throws {
-        let leaves = merge.dependencies.compactMap { dependency -> MigrationKey? in
-            if case .migration(let key) = dependency {
-                return key
-            }
-            return nil
-        }
+    private func rehearseMerge(_ merge: Migration, of leaves: [MigrationKey], _ loader: MigrationLoader) throws {
         do {
             try Rehearsal.run([merge], from: loader.projectState(nodes: leaves), routing: migrator.routing)
         } catch {
