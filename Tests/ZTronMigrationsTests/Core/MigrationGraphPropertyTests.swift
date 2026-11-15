@@ -1,23 +1,6 @@
 import XCTest
 @testable import ZTronMigrations
 
-/// SplitMix64: a small generator with a fixed seed, so that every run draws the same graphs.
-private struct SeededGenerator: RandomNumberGenerator {
-    private var state: UInt64
-
-    init(seed: UInt64) {
-        state = seed
-    }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var mixed = state
-        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
-        return mixed ^ (mixed >> 31)
-    }
-}
-
 /// A random acyclic set of migrations: every app is a chain, and migrations of different apps
 /// depend on each other only from a higher position to a lower one.
 private struct RandomDAG {
