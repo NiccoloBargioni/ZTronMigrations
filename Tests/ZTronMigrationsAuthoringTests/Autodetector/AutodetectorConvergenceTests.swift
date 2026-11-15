@@ -121,6 +121,37 @@ class AutodetectorConvergenceTests: AutodetectorTestCase {
         try assertConverges(before, after, renames: true)
     }
 
+    /// The state renames a column inside the indexes, constraints and SQL of its model when the field
+    /// is renamed. The autodetector still compares what the old state had with what the new one has,
+    /// as Django does: whatever names the old column is removed before the rename and added after it.
+    func test_renamedColumn_isRemovedFromWhatNamesItAndAddedBack() throws {
+        func book(_ title: String) -> Model {
+            let quoted = "\"\(title)\""
+            return autodetectorModel("library", "Book", [
+                "id": .auto(), title: .char(200), "shout": .generated(sql("upper(\(quoted))"), as: .char(200))
+            ]) {
+                $0.index(Index("book_title", on: title))
+                    .index(Index("book_title_lower", expressions: sql("lower(\(quoted))")))
+                    .index(Index("book_id", on: "id").where(sql("\(quoted) <> ''")))
+                    .unique("book_unique_title", title)
+                    .check("book_title_filled", sql("\(quoted) <> ''"))
+            }
+        }
+        let before = [book("title")]
+        let after = [book("name")]
+        let changes = try getChanges(before, after, ScriptedQuestioner(renames: true))
+        assertNumberMigrations(changes, "library", 1)
+        assertOperationTypes(changes, "library", 0, [
+            "RemoveConstraint", "RemoveConstraint", "RemoveIndex", "RemoveIndex", "RemoveIndex", "RenameField", "AlterField",
+            "AddIndex", "AddIndex", "AddIndex", "AddConstraint", "AddConstraint"
+        ])
+        XCTAssertEqual(try operation(changes, "library", 0, 5), RenameField(modelName: "book", oldName: "title", newName: "name"))
+        XCTAssertEqual((try operation(changes, "library", 0, 6) as AlterField).name, "shout")
+        try assertConverges(before, after, renames: true)
+        // Declined, the rename is a column that goes and a column that comes.
+        try assertConverges(before, after)
+    }
+
     func test_options_converge() throws {
         try assertConverges([Fixture.authorEmpty], [Fixture.authorWithOptions])
         try assertConverges([Fixture.authorWithOptions], [Fixture.authorWithDbTableComment])
