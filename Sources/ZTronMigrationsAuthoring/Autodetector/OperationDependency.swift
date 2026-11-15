@@ -52,3 +52,47 @@ package enum DependencyDeclaration: Hashable, Sendable {
     /// Whatever is generated for an app depends on a migration, verbatim.
     case migration(app: String, needs: MigrationKey)
 }
+
+// MARK: - Swappable models
+
+extension OperationDependency {
+    /// The app label of a dependency on whichever model a swappable setting names.
+    package static let settingLabel = "__setting__"
+
+    // Django: `OperationDependency("__setting__", setting, None, OperationDependency.Type.CREATE)`
+    /// The dependency on the creation of the model that fills a swappable slot.
+    ///
+    /// The autodetector resolves it through the settings it was given, and a migration that depends on
+    /// another app only through it gets a `MigrationDependency.swappable` instead of that app's migration.
+    ///
+    /// - Parameter setting: The name given to `Migrator.swappable(_:_:)`. Its case is kept.
+    package static func swappable(_ setting: String) -> OperationDependency {
+        var dependency = OperationDependency(settingLabel, "", nil, .create)
+        dependency.modelName = setting
+        return dependency
+    }
+}
+
+// MARK: - Description
+
+extension OperationDependency: CustomStringConvertible {
+    /// Python's `repr` of the named tuple, for Django's messages.
+    package var description: String {
+        let field = fieldName.map { pythonRepr($0) } ?? "None"
+        return "OperationDependency(app_label=\(pythonRepr(appLabel)), model_name=\(pythonRepr(modelName)), " +
+            "field_name=\(field), type=\(kind.pythonRepr))"
+    }
+}
+
+extension OperationDependency.Kind {
+    /// The members of Django's enum, in the order of their values.
+    private static let members: [(kind: OperationDependency.Kind, name: String)] = [
+        (.create, "CREATE"), (.remove, "REMOVE"), (.alter, "ALTER"), (.removeOrderWithRespectTo, "REMOVE_ORDER_WRT"),
+        (.alterFooTogether, "ALTER_FOO_TOGETHER"), (.removeIndexOrConstraint, "REMOVE_INDEX_OR_CONSTRAINT")
+    ]
+
+    /// Python's `repr` of the member: `<Type.CREATE: 0>`.
+    var pythonRepr: String {
+        Self.members.firstIndex { $0.kind == self }.map { "<Type.\(Self.members[$0].name): \($0)>" } ?? ""
+    }
+}
