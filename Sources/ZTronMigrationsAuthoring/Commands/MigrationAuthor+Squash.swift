@@ -1,18 +1,30 @@
 import Foundation
 import ZTronMigrations
 
+/// The migrations one squash covers.
+struct SquashCandidates {
+    let app: String
+    let loader: MigrationLoader
+
+    /// The migration the squash starts at, when one was named.
+    let start: Migration?
+
+    /// The migration the squash ends at.
+    let end: Migration
+
+    /// The migrations that are squashed, in the order they apply.
+    let migrations: [Migration]
+}
+
 extension MigrationAuthor {
-    // Django: django.core.management.commands.squashmigrations.Command.handle
-    /// Writes one migration that replaces a run of an app's migrations.
+    // Django: django.core.management.commands.squashmigrations.Command.handle, up to the question
+    /// Finds the run of an app's migrations that a squash replaces, and prints it.
     ///
     /// - Parameters:
     ///   - app: The label of the app.
     ///   - startName: The first migration to squash, or `nil` for the app's first.
     ///   - endName: The last migration to squash.
-    ///   - confirm: Asked after the migrations were listed; `false` stops without writing. `nil` does not ask.
-    /// - Returns: The key of the squash migration, or `nil` when `confirm` declined.
-    func performSquash(_ app: String, from startName: String?, through endName: String,
-                       confirm: (() -> Bool)? = nil) throws -> MigrationKey? {
+    func squashCandidates(_ app: String, from startName: String?, through endName: String) throws -> SquashCandidates {
         // Validate app_label.
         try requireApp(app)
         // Load the current graph state, check the app and migration they asked for exists.
@@ -41,20 +53,27 @@ extension MigrationAuthor {
         for squashed in toSquash {
             write(" - \(squashed.name)")
         }
-        if let confirm, !confirm() {
-            return nil
-        }
-        let squash = Migration(squashName(start, migration)).bound(to: app).with {
+        return SquashCandidates(app: app, loader: loader, start: start, end: migration, migrations: toSquash)
+    }
+
+    // Django: django.core.management.commands.squashmigrations.Command.handle, after the question
+    /// Writes one migration that replaces the candidates.
+    ///
+    /// - Returns: The key of the squash migration.
+    func performSquash(_ candidates: SquashCandidates) throws -> MigrationKey {
+        let app = candidates.app
+        let toSquash = candidates.migrations
+        let squash = Migration(squashName(candidates.start, candidates.end)).bound(to: app).with {
             $0.dependencies = squashDependencies(toSquash)
             $0.replaces = toSquash.map(\.key)
-            $0.initial = start == nil ? true : nil
+            $0.initial = candidates.start == nil ? true : nil
             $0.operationList = Operations(optimized(toSquash.flatMap(\.operations.list), app))
         }
-        guard !loader.diskMigrations.contains(squash.key), store.read(squash.name + ".swift", app: app) == nil else {
+        guard !candidates.loader.diskMigrations.contains(squash.key), store.read(squash.name + ".swift", app: app) == nil else {
             throw MigrationError.command("Migration \(squash.name) already exists. Use a different name.")
         }
         if let first = toSquash.first {
-            try Rehearsal.run([squash], from: loader.projectState(nodes: [first.key], atEnd: false),
+            try Rehearsal.run([squash], from: candidates.loader.projectState(nodes: [first.key], atEnd: false),
                               routing: migrator.routing)
         }
         // Write out the new migration file.
