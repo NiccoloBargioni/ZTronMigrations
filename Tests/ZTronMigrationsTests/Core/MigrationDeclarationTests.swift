@@ -183,7 +183,7 @@ class MigratorDeclarationTests: XCTestCase {
         let recorder = Recorder()
         let migrator = Migrator()
             .historyTable("django_migrations")
-            .database("replica")
+            .databaseAlias("replica")
             .router(DenyGuides())
             .router(AllowOnReplica())
             .swappable("USER", "accounts.Person")
@@ -217,7 +217,7 @@ class MigratorDeclarationTests: XCTestCase {
         XCTAssertFalse(routing.allowMigrate(app: "guides"))
         XCTAssertFalse(routing.allowMigrate(app: "ztron", model: "tool"))
         XCTAssertTrue(routing.allowMigrate(app: "ztron", hints: ["force": "yes"]))
-        XCTAssertTrue(Migrator().database("replica").router(AllowOnReplica()).routing.allowMigrate(app: "ztron"))
+        XCTAssertTrue(Migrator().databaseAlias("replica").router(AllowOnReplica()).routing.allowMigrate(app: "ztron"))
         XCTAssertTrue(MigrationRouting().allowMigrate(app: "anything"))
     }
 

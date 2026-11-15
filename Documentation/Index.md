@@ -330,7 +330,7 @@ commands.
 | `.trigger(_:_:on:_:dependsOn:)`, `.view(_:_:_:dependsOn:)` | the app's current triggers and views |
 | `.unmigrated(_:_:)` | an app without migrations, created by `syncingUnmigrated()` |
 | `.historyTable(_:)` | the table of applied migrations; `ztron_migrations` by default, and `django_migrations` to share a file with Django |
-| `.database(_:)`, `.router(_:)`, `.swappable(_:_:)` | see [Several Databases](#several-databases) |
+| `.databaseAlias(_:)`, `.router(_:)`, `.swappable(_:_:)` | see [Several Databases](#several-databases) |
 | `.foreignKeyCheck(_:)` | `.full` (default, as Django) or `.affectedTables` |
 | `.observer(_:)`, `.output(_:verbosity:)` | see [Observing and Printing](#observing-and-printing) |
 
@@ -383,7 +383,7 @@ try migrator.output(ConsoleOutput(), verbosity: 1).migrate(db)
 
 ### Several Databases
 
-`database(_:)` names the database being migrated and `router(_:)` adds a `MigrationRouter`,
+`databaseAlias(_:)` names the database being migrated and `router(_:)` adds a `MigrationRouter`,
 Django's `allow_migrate`. `swappable(_:_:)` states which model fills a swappable slot.
 
 ### Errors

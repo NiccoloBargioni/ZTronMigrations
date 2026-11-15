@@ -201,7 +201,7 @@ extension Migrator {
     ///
     /// - Parameter alias: The alias routers receive.
     /// - Returns: A copy of the migrator.
-    public func database(_ alias: String) -> Migrator {
+    public func databaseAlias(_ alias: String) -> Migrator {
         with { $0.routing.alias = alias }
     }
 

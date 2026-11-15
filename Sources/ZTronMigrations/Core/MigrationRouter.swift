@@ -7,7 +7,7 @@ public protocol MigrationRouter: Sendable {
     /// Whether a model, or an operation with hints, may be migrated on a database.
     ///
     /// - Parameters:
-    ///   - database: The alias given to `Migrator.database(_:)`.
+    ///   - database: The alias given to `Migrator.databaseAlias(_:)`.
     ///   - app: The label of the app.
     ///   - model: The model's name in lower case, or `nil` for an operation that is not about one model.
     ///   - hints: The hints of a `runSQL` or `runSwift` operation.
