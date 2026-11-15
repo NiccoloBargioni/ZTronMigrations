@@ -10,7 +10,7 @@ import SQLite
 /// Django-named factories (`.integer()`, `.char(_:)`, ...) that reproduce Django's SQLite column types.
 public struct Field: Equatable, Sendable {
     /// What the field was created as. The writer emits the same call again.
-    package indirect enum Kind: Equatable, Sendable {
+    package indirect enum Kind: Hashable, Sendable {
         case value(String)
         case sql(String)
         case auto, bigAuto, smallAuto
