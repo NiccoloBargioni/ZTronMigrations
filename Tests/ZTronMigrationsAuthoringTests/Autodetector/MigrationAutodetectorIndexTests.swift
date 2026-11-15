@@ -17,7 +17,6 @@ class MigrationAutodetectorIndexTests: AutodetectorTestCase {
         // Right number of migrations?
         XCTAssertEqual(changes["otherapp"]?.count, 1)
         XCTAssertEqual((try operation(changes, "otherapp", 0, 0) as CreateModel).model.name, "Author")
-        try skipUnlessOperationsReduce()
         // Right number of actions?
         assertOperationTypes(changes, "otherapp", 0, ["CreateModel"])
         XCTAssertEqual((try operation(changes, "otherapp", 0, 0) as CreateModel).model.indexes, [addedIndex])
@@ -125,7 +124,6 @@ class MigrationAutodetectorConstraintTests: AutodetectorTestCase {
         // Right number of migrations?
         XCTAssertEqual(changes["otherapp"]?.count, 1)
         XCTAssertEqual((try operation(changes, "otherapp", 0, 0) as CreateModel).model.name, "Author")
-        try skipUnlessOperationsReduce()
         // Right number of actions?
         assertOperationTypes(changes, "otherapp", 0, ["CreateModel"])
         XCTAssertEqual((try operation(changes, "otherapp", 0, 0) as CreateModel).model.constraints, [nameContainsBob])

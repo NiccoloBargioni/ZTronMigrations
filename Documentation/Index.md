@@ -721,6 +721,15 @@ Authoring
   - `makemigrations`, `squashmigrations` and `optimizemigration` rehearse their output on an
     in-memory database before writing it.
   - The interactive questioner asks for a SQL literal where Django asks for a Python expression.
+  - The autodetector proposes renames in key order and writes the dependencies of a generated
+    migration in key order, where Django's order follows the iteration of a set.
+  - A foreign key repointed to a model that is renamed in the same run is detected as altered.
+    Django compares it with the old field's target and misses the change.
+  - With `inferringDependencies()`, a generated column waits for the new columns of its own table
+    that its SQL mentions. Django reads the fields its expression object refers to and also
+    waits for every relation field added in the run.
+  - `makemigrations` refuses a change of `WITHOUT ROWID` or `STRICT` on an existing table,
+    because no operation expresses it.
   - A migration name given with `named(_:)` must be an identifier; the message does not say
     "Python identifier".
   - Messages that name `python manage.py <command>` name `<command>`.

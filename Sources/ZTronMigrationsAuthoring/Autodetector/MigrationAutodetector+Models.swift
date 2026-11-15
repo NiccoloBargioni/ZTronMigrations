@@ -64,6 +64,10 @@ extension MigrationAutodetector {
         }
     }
 
+    // Django: the body of the loop in
+    // django.db.migrations.autodetector.MigrationAutodetector.generate_created_models
+    /// Makes the `CreateModel` of one new model and the operations that follow it: its foreign keys,
+    /// its order, its indexes, its constraints and its `unique_together`.
     private func generateCreatedModel(_ key: ModelKey) throws {
         let model = try newModel(for: key)
         // Gather related fields

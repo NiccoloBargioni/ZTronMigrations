@@ -16,8 +16,6 @@ import ZTronMigrations
 /// | `RenameModel` to `B` | either | `A` created |
 /// | `AddIndex`, `AddConstraint`, `AlterConstraint`, `AlterUniqueTogether` on `A` | `.model(A, needs: B)` | `B` created |
 /// | the same, when it names `f` | `.field(A, f, needs: B)` | `B` created, `A.f` created |
-/// | `AlterOrderWithRespectTo` of `A` to `f` | any that names `A` as the dependent | `A.f` created |
-/// | any operation above on `A` that neither creates, deletes nor renames it | any that names `A` as the dependent | `A` created |
 /// | `CreateTrigger` | its own `model` and `dependsOn` | each model created |
 /// | `CreateView` | its own `dependsOn` | each model created |
 ///
@@ -25,11 +23,22 @@ import ZTronMigrations
 /// constraint its own columns. A check constraint, a unique constraint or an index over expressions or
 /// with a condition is SQL, and is taken to name every field.
 ///
-/// The last row but two keeps a model's operations behind its `CreateModel` once a declaration made
-/// that `CreateModel` wait: the sort emits what waits for nothing first.
+/// A declaration that names `A` as the dependent can make the `CreateModel` of `A` wait, and the sort
+/// emits what waits for nothing first. So that the operations the generators put behind that
+/// `CreateModel` stay behind it, and in their order, every such declaration also gives them what
+/// Django gives the operations on a model that is being created:
+///
+/// | Generated operation on `A` | Dependencies |
+/// |---|---|
+/// | `AddField`, `AlterField` | `A` created |
+/// | `AlterOrderWithRespectTo` to `f` | `A.f` created, `A` created |
+/// | `AddIndex`, `AddConstraint`, `AlterConstraint`, `AlterUniqueTogether` | every foreign key field of `A` created, `A` created |
+///
+/// The foreign key fields are read from the new state: they are the fields the generators add with an
+/// `AddField` of their own after a `CreateModel`. No relation between two models is derived from them.
 ///
 /// A `.migration(app:needs:)` declaration is not translated. The autodetector appends it to the
-/// dependencies of the first migration it generates for the app.
+/// dependencies of every migration it generates for the app.
 package struct DeclaredDependencies: OperationDependencyProvider {
     /// How an operation takes part in the table.
     private enum Role {
@@ -50,6 +59,15 @@ package struct DeclaredDependencies: OperationDependencyProvider {
 
         /// Orders a model with respect to a field, or stops doing so.
         case orders(ModelKey, field: String?)
+
+        /// The model the operation works on, when another operation of the run may have to create it
+        /// first.
+        var subject: ModelKey? {
+            switch self {
+            case .touches(let model, _), .spans(let model, _), .orders(let model, _): model
+            default: nil
+            }
+        }
     }
 
     private static let roles: [@Sendable (any MigrationOperation, String) -> Role?] = [
@@ -95,13 +113,20 @@ package struct DeclaredDependencies: OperationDependencyProvider {
         guard let role = Self.roles.lazy.compactMap({ $0(operation, appLabel) }).first else {
             return []
         }
-        return declarations.flatMap { declaration -> [OperationDependency] in
+        var dependents = [ModelKey]()
+        let declared = declarations.flatMap { declaration -> [OperationDependency] in
             switch declaration {
-            case .model(let dependent, let needed): translate(dependent, nil, needed, for: role)
-            case .field(let dependent, let field, let needed): translate(dependent, field, needed, for: role)
-            case .migration: []
+            case .model(let dependent, let needed):
+                dependents.append(dependent)
+                return translate(dependent, nil, needed, for: role)
+            case .field(let dependent, let field, let needed):
+                dependents.append(dependent)
+                return translate(dependent, field, needed, for: role)
+            case .migration:
+                return []
             }
         }
+        return declared + structural(role, to, behind: dependents)
     }
 
     /// The models a trigger or a view says it needs, or `nil` for any other operation.
@@ -126,17 +151,16 @@ package struct DeclaredDependencies: OperationDependencyProvider {
         }
     }
 
-    /// One row of the table: what the declaration that `dependent`, or its field `field`, needs
+    /// One row of the first table: what the declaration that `dependent`, or its field `field`, needs
     /// `needed` means for an operation.
     private func translate(_ dependent: ModelKey, _ field: String?, _ needed: ModelKey,
                            for role: Role) -> [OperationDependency] {
         let created = OperationDependency(needed.app, needed.name, nil, .create)
-        let own = OperationDependency(dependent.app, dependent.name, nil, .create)
         switch role {
         case .creates(dependent, let fields):
             return field.map { fields.contains($0) } ?? true ? [created] : []
         case .touches(dependent, let name):
-            return field == name ? [created, own] : [own]
+            return field == name ? [created] : []
         case .deletes(needed):
             guard let field else {
                 return [OperationDependency(dependent.app, dependent.name, nil, .remove)]
@@ -144,17 +168,42 @@ package struct DeclaredDependencies: OperationDependencyProvider {
             return [OperationDependency(dependent.app, dependent.name, field, .remove),
                     OperationDependency(dependent.app, dependent.name, field, .alter)]
         case .renames(let model):
-            return model == dependent ? [created] : model == needed ? [own] : []
+            let other = OperationDependency(dependent.app, dependent.name, nil, .create)
+            return model == dependent ? [created] : model == needed ? [other] : []
         case .spans(dependent, let fields):
             guard let field else {
-                return [created, own]
+                return [created]
             }
             let isNamed = fields.map { $0.contains(field) } ?? true
-            return isNamed ? [created, OperationDependency(dependent.app, dependent.name, field, .create), own] : [own]
-        case .orders(dependent, let ordering):
-            return ordering.map { [OperationDependency(dependent.app, dependent.name, $0, .create), own] } ?? [own]
+            return isNamed ? [created, OperationDependency(dependent.app, dependent.name, field, .create)] : []
         default:
             return []
         }
+    }
+
+    // Django: the dependencies that
+    // django.db.migrations.autodetector.MigrationAutodetector.generate_created_models gives the operations
+    // that follow a CreateModel
+    /// The second table: what keeps an operation on a model behind that model's `CreateModel` and
+    /// behind the `AddField` operations of its foreign keys.
+    ///
+    /// - Parameters:
+    ///   - role: What the operation does.
+    ///   - to: The new state.
+    ///   - dependents: The models that a declaration names as the dependent.
+    private func structural(_ role: Role, _ to: ProjectState, behind dependents: [ModelKey]) -> [OperationDependency] {
+        guard let model = role.subject, dependents.contains(model) else {
+            return []
+        }
+        var dependencies = [OperationDependency]()
+        if case .orders(_, let field?) = role {
+            dependencies.append(OperationDependency(model.app, model.name, field, .create))
+        }
+        if case .spans = role {
+            let relatedFields = (to.models[model]?.fields.pairs ?? []).filter { $0.field.isRelation && !$0.field.primaryKey }
+            dependencies += relatedFields.map { $0.name }.sorted(by: pythonLess)
+                .map { OperationDependency(model.app, model.name, $0, .create) }
+        }
+        return dependencies + [OperationDependency(model.app, model.name, nil, .create)]
     }
 }

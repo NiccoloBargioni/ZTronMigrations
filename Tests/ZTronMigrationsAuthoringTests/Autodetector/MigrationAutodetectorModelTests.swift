@@ -141,7 +141,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "thirdapp", 1)
         XCTAssertEqual((try operation(changes, "thirdapp", 0, 0) as CreateModel).model.name, "Edition")
         assertMigrationDependencies(changes, "thirdapp", 0, [("otherapp", "auto_1")])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "otherapp", 0, ["CreateModel"])
         assertOperationTypes(changes, "thirdapp", 0, ["CreateModel"])
     }
@@ -153,7 +152,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         // Right number/type of migrations?
         assertNumberMigrations(changes, "testapp", 1)
         assertMigrationDependencies(changes, "testapp", 0, [])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel", "CreateModel"])
         XCTAssertEqual((try operation(changes, "testapp", 0, 0) as CreateModel).model.name, "Publisher")
         XCTAssertEqual((try operation(changes, "testapp", 0, 1) as CreateModel).model.name, "Author")
@@ -177,7 +175,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         assertMigrationDependencies(changes, "otherapp", 1, [("otherapp", "auto_1"), ("testapp", "auto_1")])
         // both split migrations should be `initial`
         XCTAssertEqual(changes["otherapp"]?.map(\.initial), [true, true])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel", "CreateModel"])
     }
 
@@ -190,7 +187,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         assertMigrationDependencies(changes, "testapp", 0, [])
         XCTAssertEqual((try operation(changes, "testapp", 0, 0) as CreateModel).model.name, "Author")
         XCTAssertEqual((try operation(changes, "testapp", 0, 1) as CreateModel).model.name, "Publisher")
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["CreateModel", "CreateModel", "AddField"])
         XCTAssertEqual((try operation(changes, "testapp", 0, 2) as AddField).name, "publisher")
     }
@@ -204,7 +200,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "eggs", 1)
         assertMigrationDependencies(changes, "eggs", 0, [])
         XCTAssertEqual((try operation(changes, "eggs", 0, 0) as CreateModel).model.uniqueTogether, [])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "eggs", 0, ["CreateModel", "CreateModel"])
     }
 
@@ -239,7 +234,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         let changes = try getChanges([Fixture.authorWithPublisher, Fixture.publisherWithAuthor], [])
         // Right number/type of migrations?
         assertNumberMigrations(changes, "testapp", 1)
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "testapp", 0, ["RemoveField", "DeleteModel", "DeleteModel"])
         let field: RemoveField = try operation(changes, "testapp", 0, 0)
         XCTAssertEqual([field.name, field.modelName], ["author", "publisher"])
@@ -297,7 +291,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "b", 1)
         assertOperationTypes(changes, "a", 0, ["CreateModel", "CreateModel"])
         assertOperationTypes(changes, "a", 1, ["AddField"])
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, "b", 0, ["CreateModel", "CreateModel"])
     }
 
@@ -353,7 +346,6 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         XCTAssertEqual((try operation(changes, appLabel, 0, 0) as CreateModel).model.name, "owner")
         XCTAssertEqual((try operation(changes, appLabel, 0, 1) as CreateModel).model.name, "place")
         XCTAssertEqual((try operation(changes, appLabel, 0, 2) as CreateModel).model.name, "restaurant")
-        try skipUnlessOperationsReduce()
         assertOperationTypes(changes, appLabel, 0, ["CreateModel", "CreateModel", "CreateModel"])
     }
 
