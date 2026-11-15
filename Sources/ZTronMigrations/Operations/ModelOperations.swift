@@ -258,7 +258,9 @@ package struct RenameModel: ModelOperation, Equatable {
     // Django: django.db.migrations.operations.models.RenameModel.reduce
     package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
         if let rename = operation as? RenameModel, newNameLower == rename.oldNameLower {
-            return .replace([RenameModel(oldName: oldName, newName: rename.newName)])
+            // A rename and the rename back are nothing at all. Django merges them into a rename of
+            // the model to its own name, for which its `ProjectState.rename_model` deletes the model.
+            return .replace(oldNameLower == rename.newNameLower ? [] : [RenameModel(oldName: oldName, newName: rename.newName)])
         }
         // Skip `ModelOperation.reduce` as we want to run `references_model` against the new name.
         if case .replace(let operations) = elidableReduction(operation) {

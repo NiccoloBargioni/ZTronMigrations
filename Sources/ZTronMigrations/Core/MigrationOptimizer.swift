@@ -81,22 +81,37 @@ package struct MigrationOptimizer {
 }
 
 extension MigrationOptimizer {
-    /// `operation.reduce(other)`, with one answer put right that Django's operations get wrong.
+    /// `operation.reduce(other)`, with one kind of answer put right that Django's operations get wrong.
     ///
-    /// An operation and a `RenameField` behind it may change places only if the operation names
-    /// neither the field that is renamed nor the name it gets. Django asks the rename whether it
-    /// refers to the operation's own field, which misses an operation that names the renamed field
-    /// from elsewhere: a generated column that uses it, or a foreign key that points at it. Moved
-    /// behind the rename, such an operation would name a field that is gone.
+    /// An operation and a rename may change places only if the operation names neither what is
+    /// renamed nor the name it gets. Django asks one of the two, about one of the names: a
+    /// `RenameField` is asked about the other operation's own field, so a generated column that uses
+    /// the renamed field, or a foreign key that points at it, slips behind the rename and names a
+    /// field that is gone; a `RenameModel` is asked about the other operation's own model, so a
+    /// foreign key to the renamed model does the same; and a rename that moves is asked about its new
+    /// name only, so it can slip behind an operation that uses the old name again.
     private static func reduction(of operation: any MigrationOperation, with other: any MigrationOperation,
                                   _ appLabel: String) -> Reduction {
         let reduction = operation.reduce(other, appLabel)
-        guard reduction.isOptimizeThrough, let rename = other as? RenameField else {
+        guard reduction.isOptimizeThrough else {
             return reduction
         }
-        let namesTheField = operation.referencesField(rename.modelName, rename.oldName, appLabel)
-            || operation.referencesField(rename.modelName, rename.newName, appLabel)
-        return namesTheField ? .blocked : .optimizeThrough
+        return names(operation, whatIsRenamedBy: other, appLabel) || names(other, whatIsRenamedBy: operation, appLabel)
+            ? .blocked : .optimizeThrough
+    }
+
+    /// Whether `operation` names the field or the model that `rename` renames, under its old or its
+    /// new name. `false` when `rename` is not a rename.
+    private static func names(_ operation: any MigrationOperation, whatIsRenamedBy rename: any MigrationOperation,
+                              _ appLabel: String) -> Bool {
+        if let rename = rename as? RenameField {
+            return operation.referencesField(rename.modelName, rename.oldName, appLabel)
+                || operation.referencesField(rename.modelName, rename.newName, appLabel)
+        }
+        if let rename = rename as? RenameModel {
+            return operation.referencesModel(rename.oldName, appLabel) || operation.referencesModel(rename.newName, appLabel)
+        }
+        return false
     }
 }
 

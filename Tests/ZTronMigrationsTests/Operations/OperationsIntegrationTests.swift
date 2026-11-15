@@ -181,4 +181,54 @@ class OperationsIntegrationTests: ModelOperationTestCase {
         try assertSameState(operations, optimized)
         XCTAssertEqual("horse", try makeState("migrations", after: operations).model("migrations", "rider").orderWithRespectTo)
     }
+
+    /// A foreign key names the model it points at. Django's `reduce` lets the rename of that model
+    /// move in front of the model that has the key, which then points at a model that is gone.
+    func test_foreignKey_doesNotPassTheRenameOfTheModelItPointsAt() throws {
+        let rename = RenameModel(oldName: "Country", newName: "Nation")
+        let operations: [any MigrationOperation] = [
+            CreateModel(model: named("Country")),
+            CreateModel(model: Model("City").field("country", .foreignKey("Country"))),
+            rename
+        ]
+        assertDoesNotOptimize(operations)
+        // The same with the key in a constraint, and with an existing model that gets a key later.
+        assertDoesNotOptimize([
+            CreateModel(model: named("Country")),
+            CreateModel(model: Model("City").field("country", .integer())
+                .foreignKey("city_country_fk", ["country"], references: "Country", ["id"])),
+            rename
+        ])
+        let start = try makeState("migrations", named("Country"))
+        let later: [any MigrationOperation] = [
+            CreateModel(model: Model("City").field("country", .foreignKey("Country"))),
+            rename,
+            AddField(modelName: "City", name: "name", field: .char(40))
+        ]
+        let optimized = MigrationOptimizer.optimize(later, "migrations")
+        try assertSameState(later, optimized, from: start)
+    }
+
+    /// A name that a rename moved away from can be used again. Django asks a rename that moves about
+    /// its new name only, so it slips behind the model that takes the old one.
+    func test_renameModel_doesNotPassAModelThatTakesItsOldName() throws {
+        let start = try makeState("migrations", named("Country"))
+        let operations: [any MigrationOperation] = [
+            RenameModel(oldName: "Country", newName: "Nation"),
+            CreateModel(model: Model("Country").field("code", .char(2))),
+            RenameModel(oldName: "Nation", newName: "State")
+        ]
+        let optimized = MigrationOptimizer.optimize(operations, "migrations")
+        try assertSameState(operations, optimized, from: start)
+        XCTAssertEqual(["country", "state"], try makeState("migrations", after: optimized, from: start).modelKeys.map(\.name).sorted())
+    }
+
+    /// A rename and the rename back are nothing. Django merges them into a rename of the model to
+    /// its own name, for which its state deletes the model.
+    func test_renameModel_andTheRenameBackCancel() {
+        assertOptimizesTo([RenameModel(oldName: "Country", newName: "Nation"), RenameModel(oldName: "nation", newName: "Country")],
+                          [])
+        assertOptimizesTo([RenameModel(oldName: "Country", newName: "Nation"), RenameModel(oldName: "Nation", newName: "State")],
+                          [RenameModel(oldName: "Country", newName: "State")])
+    }
 }

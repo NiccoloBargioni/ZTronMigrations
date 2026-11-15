@@ -26,15 +26,12 @@ struct GeneratedOperations {
 /// Django's optimizer is not sound for every valid list, and neither is this port of it. The
 /// generator leaves out the patterns below, each of which was seen to fail before it was left out:
 ///
-///  - The name a `RenameModel` moved away from is not used again. Django's `RenameModel.reduce` asks
-///    a later operation about the new name only, so `RenameModel(A, B)`, `CreateModel(A)`,
-///    `RenameModel(B, C)` becomes `CreateModel(C)`. And `RenameModel(A, B)`, `RenameModel(B, A)`
-///    becomes `RenameModel(A, A)`, for which Django's `ProjectState.rename_model` deletes the model.
-///  - A model is not renamed once an operation of the list has a foreign key to it. Such an operation
-///    and the `RenameModel` pass each other in both directions, because Django's `reduce` only asks
-///    whether the rename references the model of the operation: `CreateModel(A)`,
-///    `CreateModel(R)` with a key to `A`, `RenameModel(A, B)` becomes `CreateModel(B)`,
-///    `CreateModel(R)` with a key to `A`.
+///  - The name a `RenameModel` moved away from is not used again, and a model is not renamed once
+///    an operation of the list has a foreign key to it. The optimizer no longer gets either wrong
+///    (`OperationsIntegrationTests` has the lists that Django reorders), but a rename spells the
+///    foreign keys to the model `app.Model`, so a rename and the rename back, which the optimizer
+///    drops, leave a key that reads differently and means the same; and the generator's own account
+///    of custom table names goes by the name of the model.
 ///  - `AlterConstraint` alters the last constraint of its model. Django's `CreateModel.reduce` moves
 ///    an altered constraint to the end of the list, `ProjectState.alter_constraint` keeps its place.
 ///    The constraint is altered into itself: the operation is for what is not part of the schema,
@@ -787,7 +784,7 @@ class OptimizerSoundnessTests: ModelOperationTestCase {
         assertNone(failures)
         // The number is pinned so that a generator or an optimizer that changes which lists are
         // compared says so.
-        XCTAssertEqual(4408, compared)
+        XCTAssertEqual(4407, compared)
     }
 
     /// What tells the schema the optimized operations build from the schema the generated ones build.

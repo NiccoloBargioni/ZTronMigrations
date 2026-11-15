@@ -716,10 +716,13 @@ Optimizing
     another column renames that column in the model's SQL, so the merged state equals the
     unmerged one.
   - An operation that carries a composite primary key counts as referring to the key's fields.
-  - A `renameField` is not moved past an operation that names the renamed field: a generated
-    column that uses it, or a foreign key or foreign key constraint that points at it. Django
-    asks the rename about the other operation's field only, and can leave such an operation
-    naming a field that is gone.
+  - A `renameField` or `renameModel` is not moved past an operation that names what is renamed,
+    under its old or its new name: a generated column that uses the field, a foreign key or
+    foreign key constraint that points at the field or the model, a model that takes the old
+    name. Django asks one of the two operations about one of the names, and can leave such an
+    operation naming something that is gone.
+  - A `renameModel` followed by the rename back is dropped. Django merges the two into a rename
+    of the model to its own name.
   - `renameField` renames the field in `orderWithRespectTo` too, in the state as in a merged
     `createModel`; Django's state leaves it.
 
