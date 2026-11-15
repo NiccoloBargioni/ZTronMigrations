@@ -27,6 +27,7 @@ public struct MigrationStatus: Hashable, Sendable, Identifiable {
     /// The number of migrations it squashes; `0` for an ordinary migration.
     public let replacedCount: Int
 
+    // swiftlint:disable:next identifier_name
     public var id: MigrationKey {
         key
     }
