@@ -44,11 +44,11 @@ package protocol OperationDependencyProvider: Sendable {
 /// One thing the client stated with `MigrationAuthor.depending(...)`.
 package enum DependencyDeclaration: Hashable, Sendable {
     /// A model needs another model.
-    case model(ModelKey, on: ModelKey)
+    case model(ModelKey, needs: ModelKey)
 
     /// A field of a model needs another model.
-    case field(ModelKey, field: String, on: ModelKey)
+    case field(ModelKey, field: String, needs: ModelKey)
 
     /// Whatever is generated for an app depends on a migration, verbatim.
-    case migration(app: String, on: MigrationKey)
+    case migration(app: String, needs: MigrationKey)
 }

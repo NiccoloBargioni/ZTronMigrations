@@ -126,7 +126,7 @@ extension MigrationAuthor {
     ///   - otherModel: The needed model.
     /// - Returns: A copy of the author.
     public func depending(_ app: String, _ model: String, on otherApp: String, _ otherModel: String) -> MigrationAuthor {
-        with { $0.declarations.append(.model(ModelKey(app, model), on: ModelKey(otherApp, otherModel))) }
+        with { $0.declarations.append(.model(ModelKey(app, model), needs: ModelKey(otherApp, otherModel))) }
     }
 
     /// States that a field needs another model to exist first.
@@ -141,7 +141,7 @@ extension MigrationAuthor {
     public func depending(_ app: String, _ model: String, field: String, on otherApp: String,
                           _ otherModel: String) -> MigrationAuthor {
         with {
-            $0.declarations.append(.field(ModelKey(app, model), field: field, on: ModelKey(otherApp, otherModel)))
+            $0.declarations.append(.field(ModelKey(app, model), field: field, needs: ModelKey(otherApp, otherModel)))
         }
     }
 
@@ -153,7 +153,7 @@ extension MigrationAuthor {
     ///   - name: The name of the needed migration.
     /// - Returns: A copy of the author.
     public func depending(_ app: String, onMigration otherApp: String, _ name: String) -> MigrationAuthor {
-        with { $0.declarations.append(.migration(app: app, on: MigrationKey(otherApp, name))) }
+        with { $0.declarations.append(.migration(app: app, needs: MigrationKey(otherApp, name))) }
     }
 
     /// Derives dependencies from the relations the models declare, as Django does. Declarations made
