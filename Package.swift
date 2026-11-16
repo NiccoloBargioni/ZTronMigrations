@@ -26,11 +26,16 @@ let package = Package(
     ],
     dependencies: [
         // The three traits only forward to the fork's traits of the same name.
-        .package(path: "../ZTronSQLiteSwift", traits: [
-            .trait(name: "SystemSQLite", condition: .when(traits: ["SystemSQLite"])),
-            .trait(name: "SQLiteSwiftCSQLite", condition: .when(traits: ["SQLiteSwiftCSQLite"])),
-            .trait(name: "SQLCipher", condition: .when(traits: ["SQLCipher"]))
-        ])
+        .package(
+            url: "https://github.com/NiccoloBargioni/ZTronSQLiteSwift",
+            branch: "main",
+            traits: [
+                .trait(name: "SystemSQLite", condition: .when(traits: ["SystemSQLite"])),
+                .trait(name: "SQLiteSwiftCSQLite", condition: .when(traits: ["SQLiteSwiftCSQLite"])),
+                .trait(name: "SQLCipher", condition: .when(traits: ["SQLCipher"]))
+            ]
+        )
+
     ],
     targets: [
         .target(name: "ZTronMigrations", dependencies: [sqlite]),
