@@ -7,7 +7,7 @@ extension CreateModel {
     /// `CreateModel` of the model as it is after both, or nothing at all when the model is deleted.
     package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
         let absorbed = absorbingModelOperation(operation) ?? absorbingOptionOperation(operation) ??
-            absorbingFieldOperation(operation) ?? absorbingIndexOperation(operation)
+            absorbingFieldOperation(operation, appLabel) ?? absorbingIndexOperation(operation)
         if let absorbed {
             return .replace(absorbed.map { CreateModel(model: $0) })
         }
@@ -60,7 +60,7 @@ extension CreateModel {
     }
 
     // Django: the FieldOperation branch of CreateModel.reduce
-    private func absorbingFieldOperation(_ operation: any MigrationOperation) -> [Model]? {
+    private func absorbingFieldOperation(_ operation: any MigrationOperation, _ appLabel: String) -> [Model]? {
         switch operation {
         case let add as AddField where isOwn(add.modelName):
             return [model.field(add.name, add.field)]
@@ -76,7 +76,7 @@ extension CreateModel {
         case let remove as RemoveField where isOwn(remove.modelName):
             return [removingField(remove.name)]
         case let rename as RenameField where isOwn(rename.modelName):
-            return [renamingField(rename.oldName, to: rename.newName)]
+            return [renamingField(rename.oldName, to: rename.newName, appLabel)]
         default:
             return nil
         }
@@ -112,12 +112,29 @@ extension CreateModel {
     /// a composite primary key and the columns of the model's foreign key constraints are rewritten as
     /// well, as `ProjectState.renameField` does, so that the state after the merged operation is the
     /// state after the two it replaces.
-    private func renamingField(_ oldName: String, to newName: String) -> Model {
+    ///
+    /// The model's foreign keys to the renamed field of the model itself follow too, which Django's
+    /// `CreateModel.reduce` leaves out and `ProjectState.renameField` does for every referrer.
+    private func renamingField(_ oldName: String, to newName: String, _ appLabel: String) -> Model {
         model.with { copy in
             let renamed = copy.fields.pairs.map { ($0.name == oldName ? newName : $0.name, $0.field) }
             copy.fields = FieldList(renamed)
             if copy.fields.count != renamed.count {
                 copy.issues.append("Found duplicate value \(newName) in CreateModel fields argument.")
+            }
+            let own = ModelKey(appLabel, copy.name)
+            for (name, field) in copy.fields.pairs {
+                if let relation = field.relation, relation.toField == oldName,
+                   resolveRelation(relation.to, app: appLabel, model: copy.name) == own {
+                    copy.fields[name] = field.with { $0.relation?.toField = newName }
+                }
+            }
+            copy.constraints = copy.constraints.map { constraint in
+                guard let foreignKey = constraint.foreignKey,
+                      resolveRelation(foreignKey.to, app: appLabel, model: copy.name) == own else {
+                    return constraint
+                }
+                return constraint.withForeignKey { $0.toFields = $0.toFields.map { $0 == oldName ? newName : $0 } }
             }
             copy.renameFieldReferences(oldName, to: newName)
             if copy.orderWithRespectTo == oldName {

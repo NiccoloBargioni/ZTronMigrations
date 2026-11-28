@@ -302,16 +302,12 @@ class MigrateVerbTests: MigrationTestCase {
     }
 
     // Django: test_commands.MigrateTests.test_prune_respect_app_label, squashed variant
-    func test_prune_refusesWhileASquashStillListsThePrunedMigrations() throws {
+    func test_prune_prunesNothingWhileASquashStillListsThePrunedMigrations() throws {
         try Library.migrator.migrate(db)
         let squashed = Migrator().app("migrations", Migration("0001_squashed_0002_second")
             .replacing("0001_initial", "0002_second")
             .createModel(Library.author))
-        assertThrows(
-            "Cannot use --prune because the following squashed migrations have their 'replaces' attributes and may " +
-                "not be recorded as applied:\n    migrations.0001_squashed_0002_second\nRe-run 'migrate' if they are " +
-                "not marked as applied, and remove 'replaces' attributes in their Migration classes.",
-            try squashed.prune(db, "migrations")
-        )
+        XCTAssertEqual([], try squashed.prune(db, "migrations"))
+        XCTAssertEqual(["migrations.0001_initial", "migrations.0002_second"], try history())
     }
 }

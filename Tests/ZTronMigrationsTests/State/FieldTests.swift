@@ -153,9 +153,25 @@ class FieldTests: XCTestCase {
         XCTAssertNil(field.references("ztron.Map").relation?.toField)
     }
 
-    func test_relationModifiers_doNothingWithoutARelation() {
-        XCTAssertEqual(Field(Int.self), Field(Int.self).onDelete(.cascade).onUpdate(.cascade).deferrable(nil).unconstrained())
+    func test_relationModifiers_areKeptForReferencesWhateverTheOrder() {
+        let after = Field(Int.self).references("Tool").onDelete(.cascade).onUpdate(.cascade).deferrable(nil).unconstrained()
+        let before = Field(Int.self).onDelete(.cascade).onUpdate(.cascade).deferrable(nil).unconstrained().references("Tool")
+        XCTAssertEqual(after, before)
         XCTAssertFalse(Field(Int.self).isRelation)
+    }
+
+    func test_relationModifiers_withoutReferencesAreReported() {
+        XCTAssertNoThrow(try Field(Int.self).requireReferences("tool", model: "Gallery"))
+        XCTAssertNoThrow(try Field(Int.self).references("Tool").onDelete(.cascade).requireReferences("tool", model: "Gallery"))
+        XCTAssertThrowsError(try Field(Int.self).onDelete(.cascade).requireReferences("tool", model: "Gallery")) { error in
+            XCTAssertEqual(
+                MigrationError.badMigration(
+                    "The field 'tool' of model Gallery has foreign key clauses (onDelete, onUpdate, deferrable or " +
+                        "unconstrained) but no references(_:_:)."
+                ),
+                error as? MigrationError
+            )
+        }
     }
 
     func test_generated_takesTheTypeOfItsOutputField() {

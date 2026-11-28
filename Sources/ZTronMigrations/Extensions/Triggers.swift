@@ -83,7 +83,8 @@ package struct CreateTrigger: MigrationOperation, Equatable {
 // Django: none; the counterpart of django.contrib.postgres.operations for SQLite
 /// Drops a trigger that an earlier migration created.
 ///
-/// It can be undone, because the state still has the statement that created the trigger.
+/// It can be undone, because the state still has the statement that created the trigger, rewritten
+/// for the renames since.
 package struct DeleteTrigger: MigrationOperation, Equatable {
     package var name: String
 
@@ -144,7 +145,7 @@ extension TriggerState {
     }
 
     /// Executes the trigger's statement and checks what it created.
-    fileprivate func create(_ editor: SchemaEditor, in state: ProjectState) throws {
+    func create(_ editor: SchemaEditor, in state: ProjectState) throws {
         guard isMigrated(by: editor, in: state) else {
             return
         }

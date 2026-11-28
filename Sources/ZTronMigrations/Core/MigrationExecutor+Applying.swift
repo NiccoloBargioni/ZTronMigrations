@@ -99,8 +99,10 @@ extension MigrationExecutor {
             if fakeInitial {
                 // Test to see if this is an already-applied initial migration.
                 let (applied, after) = try detectSoftApplied(state, migration)
-                state = after ?? state
                 if applied {
+                    // Only a migration that counts as applied continues from its own after-state:
+                    // one that still has to run must start from the state before it.
+                    state = after ?? state
                     fake = true
                 }
             }

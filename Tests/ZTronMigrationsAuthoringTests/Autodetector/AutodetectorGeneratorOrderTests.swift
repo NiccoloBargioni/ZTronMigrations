@@ -58,14 +58,14 @@ class AutodetectorGeneratorOrderTests: AutodetectorTestCase {
                        AlterOrderWithRespectTo(name: "author", orderWithRespectTo: nil))
     }
 
-    /// Row 4: `DeleteModel` precedes the `RemoveField` of a foreign key to the model. Django's
-    /// derivation removes the field first (test_foreign_key_removed_before_target_model).
-    func test_deletedModel_precedesTheRemovalOfAForeignKeyToIt() throws {
+    /// Row 4: `RemoveField` of a foreign key precedes the `DeleteModel` of its target, as in Django
+    /// (test_foreign_key_removed_before_target_model).
+    func test_deletedModel_followsTheRemovalOfAForeignKeyToIt() throws {
         let changes = try autodetector([Fixture.authorWithPublisher, Fixture.publisher], [Fixture.authorName]).detectChanges()
         assertNumberMigrations(changes, "testapp", 1)
-        assertOperationTypes(changes, "testapp", 0, ["DeleteModel", "RemoveField"])
-        XCTAssertEqual((try operation(changes, "testapp", 0, 0) as DeleteModel).name, "Publisher")
-        XCTAssertEqual(try operation(changes, "testapp", 0, 1), RemoveField(modelName: "author", name: "publisher"))
+        assertOperationTypes(changes, "testapp", 0, ["RemoveField", "DeleteModel"])
+        XCTAssertEqual(try operation(changes, "testapp", 0, 0), RemoveField(modelName: "author", name: "publisher"))
+        XCTAssertEqual((try operation(changes, "testapp", 0, 1) as DeleteModel).name, "Publisher")
     }
 
     /// What the order of the generators guarantees on its own: every `CreateModel` ahead of the

@@ -17,6 +17,7 @@ extension Migrator {
     /// Every migration of the named apps (or of every app with migrations, in alphabetical order)
     /// from oldest to newest, with its applied state.
     func listStatuses(_ db: Connection, _ apps: [String]) throws -> [(app: String, statuses: [MigrationStatus])] {
+        try validate()
         // Load migrations from disk/DB.
         let recorder = MigrationRecorder(db, table: historyTableName, now: now)
         let loader = try MigrationLoader(self, connection: db, recorder: recorder, ignoreNoMigrations: true)
@@ -79,6 +80,7 @@ extension Migrator {
     /// The text of `showmigrations --plan`: all known migrations, or those the named apps need, in
     /// the order they will be applied.
     package func planText(_ db: Connection, _ apps: [String]) throws -> String {
+        try validate()
         // Load migrations from disk/DB.
         let loader = try MigrationLoader(self, connection: db)
         let graph = loader.graph

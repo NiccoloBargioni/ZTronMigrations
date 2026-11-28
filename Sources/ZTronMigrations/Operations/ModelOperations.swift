@@ -133,7 +133,10 @@ package struct DeleteModel: ModelOperation, Equatable {
     }
 
     // Django: django.db.migrations.operations.models.DeleteModel.state_forwards
+    /// The triggers on the model leave the state with it, as SQLite drops them with the table.
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
+        let key = ModelKey(appLabel, nameLower)
+        state.triggers.removeAll { resolveRelation($0.model, app: $0.app, model: $0.model) == key }
         try state.removeModel(appLabel, nameLower)
     }
 
@@ -152,6 +155,10 @@ package struct DeleteModel: ModelOperation, Equatable {
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
         try CreateModel(model: to.model(appLabel, name)).databaseForwards(appLabel, editor, from: from, to: to)
+        // SQLite dropped the table's triggers with it; they come back from the statements the state has.
+        for trigger in to.triggers(on: ModelKey(appLabel, name)) {
+            try trigger.create(editor, in: to)
+        }
     }
 
     // Django: django.db.migrations.operations.models.DeleteModel.references_model

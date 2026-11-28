@@ -14,3 +14,9 @@
 * A renamed column is renamed in the indexes, constraints and SQL of its model, and SQL that
   names a column the table does not have is refused
 * The examples of `Documentation/Index.md` are compiled and run by the test suite
+* Triggers and views kept in the state follow renames, and the triggers of a table come back when
+  `deleteModel` is undone
+* A remake asks SQLite which triggers and views refer to a column it removes
+* Every verb validates the declarations before it touches the database
+* The command line answers help and unknown commands as `manage.py` does, and takes abbreviated
+  long options

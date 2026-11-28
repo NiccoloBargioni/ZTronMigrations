@@ -127,12 +127,30 @@ extension MigrationAuthor {
             }
             return MakeMigrationsResult()
         }
+        try requireKnownSwappables(changes.flatMap(\.value))
         if updates {
             return MakeMigrationsResult(written: try writeToLastMigrationFiles(changes, db), hasChanges: true)
         }
         try Rehearsal.run(changes.flatMap(\.value), from: rehearsalState(loader, converting: Set(appLabels)),
                           routing: migrator.routing)
         return MakeMigrationsResult(written: try writeMigrationFiles(changes), hasChanges: true)
+    }
+
+    // Django: `getattr(settings, dependency.model_name)` in MigrationAutodetector._resolve_dependency,
+    // which stops makemigrations for a setting that is not defined
+    /// Refuses a generated migration that depends on a swappable setting the migrator was never
+    /// given. The migrator refuses such a migration when it is registered, so writing it would leave
+    /// files that neither `migrate` nor the next `makeMigrations` accepts.
+    private func requireKnownSwappables(_ migrations: [Migration]) throws {
+        for migration in migrations {
+            for case .swappable(let setting) in migration.dependencies where migrator.swappableDependency(setting) == nil {
+                throw MigrationError.command(
+                    "Migration \(migration) would depend on the swappable setting \(pythonRepr(setting)), which was " +
+                        "never given to swappable(_:_:). Give it to the migrator and run makemigrations again. " +
+                        "Nothing was written."
+                )
+            }
+        }
     }
 
     // Django: str.isidentifier, for ASCII and letters

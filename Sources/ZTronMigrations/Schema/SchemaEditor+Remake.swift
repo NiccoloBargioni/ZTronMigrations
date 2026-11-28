@@ -43,17 +43,19 @@ extension SchemaEditor {
         let resolution = Self.replacing(remade, in: state)
         var renamed = remade
         renamed.dbTable = "new__" + Self.stripQuotes(table)
+        // A table left without a primary key gets the automatic one, as a Django model would, unless
+        // that very column is the one being removed.
+        let newFields = deleting == "id" ? fields : remade.effectiveFields
         // The columns that stop existing: a trigger or view that mentions one cannot be put back.
-        var gone = altering.filter { $0.old.column(named: $0.oldName) != $0.new.column(named: $0.newName) }
-            .map { $0.old.column(named: $0.oldName) }
-        if let deleting, let field = model.effectiveFields[deleting], field.isConcrete {
-            gone.append(field.column(named: deleting))
-        }
+        // They are the columns of the old table the new one does not have, whatever removed them:
+        // a rename, a removal, or the automatic key making way for another primary key.
+        let kept = Set(newFields.pairs.filter { $0.field.isConcrete }.map { $0.field.column(named: $0.name) })
+        let gone = model.effectiveFields.pairs.filter { $0.field.isConcrete }.map { $0.field.column(named: $0.name) }
+            .filter { !kept.contains($0) }
         let captured = try dependents(of: table)
-        try requireNoRewrite(of: captured, for: gone)
-        // Create a new table with the updated schema. A table left without a primary key gets the
-        // automatic one, as a Django model would, unless that very column is the one being removed.
-        try createTable(renamed, fields: deleting == "id" ? fields : remade.effectiveFields, in: resolution)
+        try requireNoRewrite(of: captured, for: gone, in: table)
+        // Create a new table with the updated schema.
+        try createTable(renamed, fields: newFields, in: resolution)
         // Copy data from the old table into the new table.
         let copy = Table(renamed.tableName).insert(columns: mapping.map { column($0.column) },
                                                    Table(table).select(mapping.map { $0.source }))
@@ -71,7 +73,7 @@ extension SchemaEditor {
         }
         // Run deferred SQL on correct table.
         try executeDeferredSQL()
-        try recreate(captured)
+        try recreate(afterCollectedRename(captured, of: table))
     }
 
     // Django: the first half of DatabaseSchemaEditor._remake_table

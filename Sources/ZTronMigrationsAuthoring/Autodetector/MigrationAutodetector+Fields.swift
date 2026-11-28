@@ -139,6 +139,11 @@ extension MigrationAutodetector {
     /// a foreign key that was repointed to a model renamed in the same run. Here the target is mapped
     /// back through the rename, and the operation, if one is needed, carries the field as declared.
     private func beforeRenames(_ definition: Field, in model: ModelKey) -> Field {
+        if let members = definition.compositeFields {
+            // A composite primary key names its members, and the old state names them as they were
+            // before the renames of this run: `RenameField` rewrites them in the state.
+            return definition.with { $0.compositeFields = members.map { renamedFields[FieldKey(model, $0)] ?? $0 } }
+        }
         guard let relation = definition.relation else {
             return definition
         }

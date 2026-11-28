@@ -29,10 +29,18 @@ package struct SQLToken: Equatable, Sendable {
         case .word:
             return text.lowercased()
         case .identifier:
-            guard let open = text.first else { return nil }
-            let close: Character = open == "[" ? "]" : open
-            let inner = text.dropFirst().dropLast()
-            return inner.replacingOccurrences(of: "\(close)\(close)", with: "\(close)").lowercased()
+            // By scalar: a quote followed by a combining mark is still a quote for SQLite.
+            let scalars = Array(text.unicodeScalars)
+            guard let open = scalars.first else { return nil }
+            let close: Unicode.Scalar = open == "[" ? "]" : open
+            var inner = String.UnicodeScalarView()
+            var index = 1
+            while index < scalars.count - 1 {
+                inner.append(scalars[index])
+                // A doubled closing quote stands for one.
+                index += scalars[index] == close && index + 1 < scalars.count - 1 && scalars[index + 1] == close ? 2 : 1
+            }
+            return String(inner).lowercased()
         default:
             return nil
         }
@@ -44,34 +52,40 @@ package struct SQLToken: Equatable, Sendable {
 /// It has four users: the scan for identifiers that decides which triggers and views depend on a
 /// table, comment stripping and statement splitting for `runSQL`, and placeholder substitution when
 /// SQL is collected instead of executed.
+///
+/// It reads Unicode scalars with SQLite's character classes (tokenize.c): only the ASCII space
+/// characters separate tokens, only `0` to `9` start a number, and every character outside ASCII is
+/// part of an identifier, whatever Unicode calls it. `col·leccions` is one name, as it is for SQLite.
 package enum SQLTokenizer {
     package static func tokens(_ sql: String) -> [SQLToken] {
-        let characters = Array(sql)
+        let scalars = Array(sql.unicodeScalars)
         var tokens = [SQLToken]()
         var index = 0
-        while index < characters.count {
+        while index < scalars.count {
             let start = index
-            let kind = scan(characters, &index)
-            tokens.append(SQLToken(kind: kind, text: String(characters[start..<index])))
+            let kind = scan(scalars, &index)
+            var text = String.UnicodeScalarView()
+            text.append(contentsOf: scalars[start..<index])
+            tokens.append(SQLToken(kind: kind, text: String(text)))
         }
         return tokens
     }
 
-    private static func scan(_ characters: [Character], _ index: inout Int) -> SQLToken.Kind {
-        let character = characters[index]
-        let next = index + 1 < characters.count ? characters[index + 1] : nil
-        if character.isWhitespace {
-            advance(characters, &index) { $0.isWhitespace }
+    private static func scan(_ scalars: [Unicode.Scalar], _ index: inout Int) -> SQLToken.Kind {
+        let scalar = scalars[index]
+        let next = index + 1 < scalars.count ? scalars[index + 1] : nil
+        if isSpace(scalar) {
+            advance(scalars, &index) { isSpace($0) }
             return .whitespace
         }
-        if character == "-", next == "-" {
-            advance(characters, &index) { !$0.isNewline }
+        if scalar == "-", next == "-" {
+            advance(scalars, &index) { !isNewline($0) }
             return .comment
         }
-        if character == "/", next == "*" {
+        if scalar == "/", next == "*" {
             index += 2
-            while index < characters.count {
-                if characters[index] == "*", index + 1 < characters.count, characters[index + 1] == "/" {
+            while index < scalars.count {
+                if scalars[index] == "*", index + 1 < scalars.count, scalars[index + 1] == "/" {
                     index += 2
                     break
                 }
@@ -79,73 +93,93 @@ package enum SQLTokenizer {
             }
             return .comment
         }
-        if character == "'" || ((character == "x" || character == "X") && next == "'") {
-            index += character == "'" ? 0 : 1
-            quoted(characters, &index, closing: "'")
+        if scalar == "'" || ((scalar == "x" || scalar == "X") && next == "'") {
+            index += scalar == "'" ? 0 : 1
+            quoted(scalars, &index, closing: "'")
             return .string
         }
-        if character == "\"" || character == "`" {
-            quoted(characters, &index, closing: character)
+        if scalar == "\"" || scalar == "`" {
+            quoted(scalars, &index, closing: scalar)
             return .identifier
         }
-        if character == "[" {
-            advance(characters, &index) { $0 != "]" }
-            index = min(index + 1, characters.count)
+        if scalar == "[" {
+            advance(scalars, &index) { $0 != "]" }
+            index = min(index + 1, scalars.count)
             return .identifier
         }
-        return scanUnquoted(characters, &index, character, next)
+        return scanUnquoted(scalars, &index, scalar, next)
     }
 
-    private static func scanUnquoted(_ characters: [Character], _ index: inout Int, _ character: Character,
-                                     _ next: Character?) -> SQLToken.Kind {
-        if character.isNumber || (character == "." && next?.isNumber == true) {
+    private static func scanUnquoted(_ scalars: [Unicode.Scalar], _ index: inout Int, _ scalar: Unicode.Scalar,
+                                     _ next: Unicode.Scalar?) -> SQLToken.Kind {
+        if isDigit(scalar) || (scalar == "." && next.map(isDigit) == true) {
             index += 1
-            while index < characters.count {
-                let current = characters[index]
-                let exponentSign = (current == "+" || current == "-") && "eE".contains(characters[index - 1])
-                guard current.isLetter || current.isNumber || current == "." || exponentSign else { break }
+            while index < scalars.count {
+                let current = scalars[index]
+                let previous = scalars[index - 1]
+                let exponentSign = (current == "+" || current == "-") && (previous == "e" || previous == "E")
+                guard isWordStart(current) && current != "_" || isDigit(current) || current == "." || exponentSign else {
+                    break
+                }
                 index += 1
             }
             return .number
         }
-        if isWordStart(character) {
-            advance(characters, &index) { isWordPart($0) }
+        if isWordStart(scalar) {
+            advance(scalars, &index) { isWordPart($0) }
             return .word
         }
-        if character == "?" {
+        if scalar == "?" {
             index += 1
-            advance(characters, &index) { $0.isNumber }
+            advance(scalars, &index) { isDigit($0) }
             return .parameter
         }
-        if ":@$".contains(character), let next, isWordStart(next) {
+        if scalar == ":" || scalar == "@" || scalar == "$", let next, isWordStart(next) {
             index += 1
-            advance(characters, &index) { isWordPart($0) }
+            advance(scalars, &index) { isWordPart($0) }
             return .parameter
         }
         index += 1
         return .punctuation
     }
 
-    private static func isWordStart(_ character: Character) -> Bool {
-        character.isLetter || character == "_"
+    /// SQLite's `sqlite3Isspace`: the space and the five ASCII control characters from tab to return.
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == " " || (0x09...0x0D).contains(scalar.value)
     }
 
-    private static func isWordPart(_ character: Character) -> Bool {
-        character.isLetter || character.isNumber || character == "_" || character == "$"
+    /// What ends a `--` comment: the line breaks `Character.isNewline` knows, as before.
+    private static func isNewline(_ scalar: Unicode.Scalar) -> Bool {
+        (0x0A...0x0D).contains(scalar.value) || scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029
     }
 
-    private static func advance(_ characters: [Character], _ index: inout Int, while condition: (Character) -> Bool) {
-        while index < characters.count, condition(characters[index]) {
+    private static func isDigit(_ scalar: Unicode.Scalar) -> Bool {
+        (0x30...0x39).contains(scalar.value)
+    }
+
+    /// A letter of the ASCII alphabet, `_`, or any character outside ASCII: SQLite's `IdChar` without
+    /// the digits and `$`.
+    private static func isWordStart(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value | 0x20
+        return (0x61...0x7A).contains(value) && scalar.value < 0x80 || scalar == "_" || scalar.value >= 0x80
+    }
+
+    private static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
+        isWordStart(scalar) || isDigit(scalar) || scalar == "$"
+    }
+
+    private static func advance(_ scalars: [Unicode.Scalar], _ index: inout Int, while condition: (Unicode.Scalar) -> Bool) {
+        while index < scalars.count, condition(scalars[index]) {
             index += 1
         }
     }
 
     /// Consumes a quoted run that starts at `index`, where a doubled closing quote is an escape.
-    private static func quoted(_ characters: [Character], _ index: inout Int, closing: Character) {
+    private static func quoted(_ scalars: [Unicode.Scalar], _ index: inout Int, closing: Unicode.Scalar) {
         index += 1
-        while index < characters.count {
-            if characters[index] == closing {
-                if index + 1 < characters.count, characters[index + 1] == closing {
+        while index < scalars.count {
+            if scalars[index] == closing {
+                if index + 1 < scalars.count, scalars[index + 1] == closing {
                     index += 2
                     continue
                 }
@@ -220,28 +254,59 @@ package func splitSQLStatements(_ script: String,
     return statements
 }
 
-/// The number of `?` placeholders `sql` contains outside quotes and comments.
-package func sqlPlaceholderCount(_ sql: String) -> Int {
-    SQLTokenizer.tokens(sql).filter { $0.kind == .parameter }.count
+/// The number SQLite gives each parameter of a statement, in the order the tokens are met
+/// (https://www.sqlite.org/lang_expr.html#varparam): a bare `?` takes one more than the highest
+/// number so far, `?NNN` takes NNN, and a name takes the number of its first occurrence.
+private struct SQLParameterNumbers {
+    private var named = [String: Int]()
+
+    /// The highest number so far, which is how many values the statement expects.
+    private(set) var highest = 0
+
+    /// The number of the parameter `token`, or `nil` for `?0` and other numbers SQLite refuses.
+    mutating func number(of token: SQLToken) -> Int? {
+        let number: Int?
+        if token.text == "?" {
+            number = highest + 1
+        } else if token.text.hasPrefix("?") {
+            number = Int(token.text.dropFirst()).flatMap { $0 > 0 ? $0 : nil }
+        } else if let known = named[token.text] {
+            number = known
+        } else {
+            number = highest + 1
+            named[token.text] = number
+        }
+        highest = max(highest, number ?? 0)
+        return number
+    }
 }
 
-/// `sql` with each placeholder replaced by the literal of its binding, for collected SQL.
+/// The number of values `sql` expects: its highest parameter number, outside quotes and comments.
+package func sqlPlaceholderCount(_ sql: String) -> Int {
+    var numbers = SQLParameterNumbers()
+    for token in SQLTokenizer.tokens(sql) where token.kind == .parameter {
+        _ = numbers.number(of: token)
+    }
+    return numbers.highest
+}
+
+/// `sql` with each parameter replaced by the literal of the value SQLite binds to it, for collected SQL.
 ///
-/// - Returns: `nil` when the number of placeholders differs from the number of bindings or a binding
-///   cannot be rendered.
+/// - Returns: `nil` when the statement expects another number of values than `bindings` has, or a
+///   binding cannot be rendered.
 package func inliningSQLParameters(_ sql: String, _ bindings: [Binding?]) -> String? {
-    var remaining = bindings[...]
+    var numbers = SQLParameterNumbers()
     var result = ""
     for token in SQLTokenizer.tokens(sql) {
         guard token.kind == .parameter else {
             result += token.text
             continue
         }
-        guard let binding = remaining.first, let literal = quoteValue(binding) else {
+        guard let number = numbers.number(of: token), number <= bindings.count,
+              let literal = quoteValue(bindings[number - 1]) else {
             return nil
         }
-        remaining = remaining.dropFirst()
         result += literal
     }
-    return remaining.isEmpty ? result : nil
+    return numbers.highest == bindings.count ? result : nil
 }

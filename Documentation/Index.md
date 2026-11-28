@@ -155,7 +155,7 @@ Modifiers chain on either form:
 | `.column(_:)` | names the column; otherwise it is named after the field |
 | `.collate(_:)`, `.comment(_:)` | collation; a comment kept in state only |
 | `.references(_:_:)` | makes any field a foreign key, keeping its declared type |
-| `.onDelete(_:)`, `.onUpdate(_:)`, `.deferrable(_:)`, `.unconstrained()` | the foreign key's clauses |
+| `.onDelete(_:)`, `.onUpdate(_:)`, `.deferrable(_:)`, `.unconstrained()` | the foreign key's clauses, before or after `.references(_:_:)` |
 
 ```swift
 Field.foreignKey("ztron.Tool").onDelete(.cascade)
@@ -371,7 +371,8 @@ up to date, which is what `migrate --check` tests. `show`, `showPlan` and `sql` 
 or `softApplied` for a squash that only needs recording), when it was applied and how many
 migrations it squashes. Apps come in alphabetical order and each app's migrations from oldest
 to newest, as `showmigrations` lists them. `prune` returns the keys whose history rows it
-deleted, and refuses while a registered squash still lists them.
+deleted. While a registered squash still lists them it deletes nothing, writes Django's two
+notices and returns an empty list.
 
 Each atomic migration runs in one transaction together with its history row. If it fails, the
 schema, the rows and the history are exactly as they were. Call `migrate` outside
@@ -620,9 +621,10 @@ was anything to optimize. Only the command line asks "Do you wish to proceed?".
 
 ### The Command Line
 
-A five-line executable gives the project Django's commands with Django's flags:
+A six-line executable gives the project Django's commands with Django's flags:
 
 ```swift
+import Foundation
 import SQLite
 import ZTronMigrationsAuthoring
 
@@ -649,10 +651,12 @@ Every command also takes `--verbosity` / `-v` (0 to 3, 1 by default), `--no-colo
 `--force-color` and `--help` / `-h`. `--database` picks a connection of the `databases`
 dictionary by its alias.
 
-The exit code is Django's: 0 for success, 1 for a `CommandError` (printed on standard error as
-`CommandError: ...`) and for `--check` when there is something to do, 2 for a command line that
-does not parse and for an unknown app given to `showmigrations` or `makemigrations`, and 3 when
-a questioner gave up. `migrate` ends with
+The exit code is Django's: 0 for success and for help (`help`, `help <command>`, `--help`,
+`-h`, or no command at all), 1 for a `CommandError` (printed on standard error as
+`CommandError: ...`), for an unknown command and for `--check` when there is something to do, 2
+for a command line that does not parse and for an unknown app given to `showmigrations` or
+`makemigrations`, and 3 when a questioner gave up. A long option may be shortened to any prefix
+that only one option of the command starts with (`--dry` for `--dry-run`). `migrate` ends with
 Django's hint when the declared models have changes that no migration reflects yet, and
 `makemigrations --scriptable` prints only the paths of the files it wrote on standard output.
 
@@ -701,20 +705,33 @@ Applying
   - `renameModel` remakes each table that refers to the renamed one once, from the new state,
     instead of altering it field by field, and leaves alone a referring model that is unmanaged,
     swapped out or routed to another database.
-  - Undoing `deleteModel` brings the indexes of `indexTogether` back with the table.
+  - Undoing `deleteModel` brings the indexes of `indexTogether` back with the table. It also
+    brings back the triggers on the table, which SQLite drops with it; `deleteModel` takes them
+    out of the state.
   - `renameField`, and an `alterField` that moves a field to another column, rename the column in
     the model's indexes, unique constraints and SQL (checks, index conditions and expressions,
     generated columns), as SQLite does in the table. Django leaves them to a `RemoveIndex` or
     `RemoveConstraint` before and an `AddIndex` or `AddConstraint` after.
   - SQL that names a column the table does not have is refused when the table or index is
     written. SQLite would read the quoted name as a string and accept it.
+  - `fakeInitial()` compares table and column names as SQLite does, ignoring case for the
+    letters A to Z only. Django casefolds, and takes `ÄRGER` for `ärger`.
+  - The statements the state keeps for triggers and views follow `renameField`, `renameModel`,
+    `alterModelTable` and an `alterField` that moves a field to another column. SQLite itself
+    rewrites them, on an in-memory database with the state's tables, so that undoing
+    `deleteTrigger` or `deleteView` creates a statement that fits the schema.
+  - A remake refuses to remove or rename a column that a trigger or view refers to. What refers
+    to a column is decided by SQLite, through a rename that is rolled back, not by the spelling
+    of words.
+  - A `model_name` hint of `runSQL` or `runSwift` reaches the router as its `model` argument
+    and stays among the hints.
 
 Optimizing
 
   - A `createModel` that absorbs a `renameField` also renames the field inside a composite
-    primary key and inside foreign key constraints, and one that absorbs an `alterField` to
-    another column renames that column in the model's SQL, so the merged state equals the
-    unmerged one.
+    primary key and inside foreign key constraints, and in the model's own foreign keys to that
+    field, and one that absorbs an `alterField` to another column renames that column in the
+    model's SQL, so the merged state equals the unmerged one.
   - An operation that carries a composite primary key counts as referring to the key's fields.
   - A `renameField` or `renameModel` is not moved past an operation that names what is renamed,
     under its old or its new name: a generated column that uses the field, a foreign key or
@@ -725,6 +742,9 @@ Optimizing
     of the model to its own name.
   - `renameField` renames the field in `orderWithRespectTo` too, in the state as in a merged
     `createModel`; Django's state leaves it.
+  - An operation that carries a generated column counts as referring to every field of its
+    model, and no field operation of that model changes places with it: its SQL names columns,
+    which need not be named after their fields.
 
 Authoring
 
@@ -752,6 +772,10 @@ Authoring
     (`MigrationCode("Backfill.ordinals", ...)`); an anonymous closure cannot be written.
   - `updating()` learns what is applied from the database given to `makeMigrations(checking:)`.
   - An expression index is described by its SQL (`abs("weight")`), not by a Python expression.
+  - A `deleteModel` waits for the removal of the foreign keys that point at the model, with or
+    without `inferringDependencies()`: the other order applies but cannot be unapplied.
+  - The command line lists the candidates of an ambiguous abbreviation in alphabetical order,
+    and does not suggest a command for an unknown one.
 
 Not ported, because their only consumer is the ORM: managers, proxy models, implicit
 many-to-many tables, `auto_now`, validation messages.

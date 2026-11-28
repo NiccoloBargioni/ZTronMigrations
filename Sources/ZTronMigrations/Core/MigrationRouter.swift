@@ -9,7 +9,8 @@ public protocol MigrationRouter: Sendable {
     /// - Parameters:
     ///   - database: The alias given to `Migrator.databaseAlias(_:)`.
     ///   - app: The label of the app.
-    ///   - model: The model's name in lower case, or `nil` for an operation that is not about one model.
+    ///   - model: The model's name in lower case; for a `runSQL` or `runSwift` operation its
+    ///     `model_name` hint; `nil` otherwise.
     ///   - hints: The hints of a `runSQL` or `runSwift` operation.
     /// - Returns: `true` or `false` to decide, `nil` to leave the decision to the next router.
     func allowMigrate(database: String, app: String, model: String?, hints: [String: String]) -> Bool?
@@ -34,6 +35,8 @@ package struct MigrationRouting: Sendable {
 
     /// The first opinion among the routers, or `true` when none has one.
     package func allowMigrate(app: String, model: String? = nil, hints: [String: String] = [:]) -> Bool {
+        // Django passes the hints as keyword arguments, so a `model_name` hint is the model argument.
+        let model = model ?? hints["model_name"]
         for router in routers {
             if let allowed = router.allowMigrate(database: alias, app: app, model: model, hints: hints) {
                 return allowed

@@ -52,13 +52,14 @@ package final class MigrationRecorder {
 
     // Django: django.db.migrations.recorder.MigrationRecorder.has_table
     /// `true` if the history table exists. Once it has been seen, it is not looked for again.
+    /// A view of that name is not the table.
     package func hasTable() throws -> Bool {
         if tableConfirmed {
             return true
         }
         let query = Table("sqlite_master")
             .select(Self.name)
-            .filter(["table", "view"].contains(Self.type) && Self.name == tableName)
+            .filter(Self.type == "table" && Self.name == tableName)
         tableConfirmed = try connection.pluck(query) != nil
         return tableConfirmed
     }

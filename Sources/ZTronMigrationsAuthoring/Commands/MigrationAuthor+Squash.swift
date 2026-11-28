@@ -24,7 +24,9 @@ extension MigrationAuthor {
     ///   - app: The label of the app.
     ///   - startName: The first migration to squash, or `nil` for the app's first.
     ///   - endName: The last migration to squash.
-    func squashCandidates(_ app: String, from startName: String?, through endName: String) throws -> SquashCandidates {
+    ///   - asks: `true` when a question follows; the candidates are then listed at every verbosity.
+    func squashCandidates(_ app: String, from startName: String?, through endName: String,
+                          asks: Bool = false) throws -> SquashCandidates {
         // Validate app_label.
         try requireApp(app)
         // Load the current graph state, check the app and migration they asked for exists.
@@ -49,9 +51,11 @@ extension MigrationAuthor {
             toSquash = Array(toSquash[index...])
         }
         // Tell them what we're doing and optionally ask if we should proceed.
-        write("Will squash the following migrations:", .heading)
+        // Django: `if self.verbosity > 0 or self.interactive`
+        let level = asks ? 0 : 1
+        write("Will squash the following migrations:", .heading, at: level)
         for squashed in toSquash {
-            write(" - \(squashed.name)")
+            write(" - \(squashed.name)", at: level)
         }
         return SquashCandidates(app: app, loader: loader, start: start, end: migration, migrations: toSquash)
     }
@@ -72,10 +76,10 @@ extension MigrationAuthor {
         guard !candidates.loader.diskMigrations.contains(squash.key), store.read(squash.name + ".swift", app: app) == nil else {
             throw MigrationError.command("Migration \(squash.name) already exists. Use a different name.")
         }
-        if let first = toSquash.first {
-            try Rehearsal.run([squash], from: candidates.loader.projectState(nodes: [first.key], atEnd: false),
-                              routing: migrator.routing)
-        }
+        // The state before all of them: what the first one starts from, and what the other apps the
+        // later ones depend on have added by then.
+        try Rehearsal.run([squash], from: candidates.loader.projectState(nodes: toSquash.map(\.key), atEnd: false),
+                          routing: migrator.routing)
         // Write out the new migration file.
         let location = try store(squash)
         write("Created new squashed migration \(location)", .heading)
@@ -163,7 +167,11 @@ extension MigrationAuthor {
         }
         // Set the new migration optimizations, and write out the optimized migration file.
         let optimizedMigration = migration.with(Operations(newOperations))
-        try Rehearsal.run([optimizedMigration], from: loader.projectState(nodes: [migration.key], atEnd: false),
+        // A migration that a squash replaces is not a node of the graph the loader builds; the
+        // graph without replacements has it, as Django finds it among the migrations on disk.
+        let states = loader.graph[migration.key] != nil
+            ? loader : try MigrationLoader(migrator, connection: nil, replaceMigrations: false)
+        try Rehearsal.run([optimizedMigration], from: states.projectState(nodes: [migration.key], atEnd: false),
                           routing: migrator.routing)
         let location = try store(optimizedMigration)
         write("Optimized migration \(location)", .heading)

@@ -7,8 +7,22 @@ extension Field {
     ///
     /// - Parameter type: The value type. The column is declared as `V.declaredDatatype`.
     public init<V: Value>(_ type: V.Type) {
-        self.init(kind: .value(String(describing: type)), datatype: V.declaredDatatype)
+        self.init(kind: .value(Self.sourceName(of: type)), datatype: V.declaredDatatype)
         emptyStringsAllowed = ["TEXT", "BLOB"].contains(V.declaredDatatype.uppercased())
+    }
+
+    /// The name that names a type in a written migration: with the types it is nested in, without
+    /// its module. `String(describing:)` gives `Rating` for `Catalog.Rating`, which names another
+    /// type or none.
+    ///
+    /// A type the reflected name cannot name from another file, one declared in a function or
+    /// `private`, keeps its bare name.
+    static func sourceName<V>(of type: V.Type) -> String {
+        let qualified = String(reflecting: type)
+        guard !qualified.contains("("), let dot = qualified.firstIndex(of: ".") else {
+            return String(describing: type)
+        }
+        return String(qualified[qualified.index(after: dot)...])
     }
 
     /// A column with a declared type given as SQL, for example `"varchar(30)"`.

@@ -51,7 +51,7 @@ package enum SwiftSource {
         case let integer as Int:
             return String(integer)
         case let double as Double:
-            return String(describing: double)
+            return self.double(double)
         case let text as String:
             return string(text)
         case let blob as Blob:
@@ -59,6 +59,18 @@ package enum SwiftSource {
         default:
             throw MigrationError.invalid("Cannot serialize: \(value)")
         }
+    }
+
+    /// A `Double` as Swift source. `String(describing:)` gives `inf`, `-inf` and `nan` for the values
+    /// that are not finite, which are not Swift.
+    package static func double(_ value: Double) -> String {
+        if value.isNaN {
+            return "Double.nan"
+        }
+        if value.isInfinite {
+            return value < 0 ? "-Double.infinity" : "Double.infinity"
+        }
+        return String(describing: value)
     }
 
     /// A fragment as an expression of the fork: `SQLite.Expression<Bool>("(\"position\" >= ?)", [0])`.
@@ -92,7 +104,7 @@ package enum SwiftSource {
         switch value {
         case .string(let text): string(text)
         case .integer(let integer): String(integer)
-        case .double(let double): String(describing: double)
+        case .double(let double): double.isFinite ? String(describing: double) : ".double(\(self.double(double)))"
         case .bool(let bool): bool ? "true" : "false"
         case .list(let values): "[" + values.map(option).joined(separator: ", ") + "]"
         }

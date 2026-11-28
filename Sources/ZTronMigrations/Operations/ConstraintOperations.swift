@@ -1,4 +1,4 @@
-private extension Constraint {
+extension Constraint {
     /// What registration checks about a constraint an operation carries: its SQL fragments, and for
     /// a foreign key that both sides name the same number of columns, because the fork's builder
     /// traps on a mismatch.

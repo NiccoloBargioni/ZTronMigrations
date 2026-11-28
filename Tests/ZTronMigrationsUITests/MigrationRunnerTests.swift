@@ -255,6 +255,8 @@ class MigrationRunnerTests: XCTestCase {
         let database = DatabaseFile(opening: { try Connection() })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: [.borderless],
                               backing: .buffered, defer: false)
+        // A window made in code releases itself on close() unless told otherwise; ARC releases it too.
+        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: MigrationGate(migrator, on: database) { Marker(text: "content") })
         window.orderFrontRegardless()
         defer { window.close() }
@@ -301,6 +303,7 @@ class MigrationRunnerTests: XCTestCase {
         let database = FlakyDatabase(failures: 0)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 480), styleMask: [.borderless],
                               backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: MigrationList(migrator, on: database))
         window.orderFrontRegardless()
         defer { window.close() }

@@ -49,9 +49,9 @@ class MigrationRecorderTests: MigrationTestCase {
         XCTAssertEqual(2, readStatements.count)
         try db.run(recorder.createTableSQL)
         XCTAssertTrue(try recorder.hasTable())
-        // A view of that name counts, as it does for Django's table_names().
+        // A view of that name does not count: Django's table_names() leaves views out.
         try db.run("CREATE VIEW history AS SELECT 1 AS app, 2 AS name, 3 AS applied")
-        XCTAssertTrue(try makeRecorder(table: "history").hasTable())
+        XCTAssertFalse(try makeRecorder(table: "history").hasTable())
         XCTAssertFalse(try makeRecorder(table: "ZTRON_MIGRATIONS").hasTable())
     }
 

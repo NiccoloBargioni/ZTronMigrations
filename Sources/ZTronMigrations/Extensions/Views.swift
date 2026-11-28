@@ -77,7 +77,8 @@ package struct CreateView: MigrationOperation, Equatable {
 // Django: none; the counterpart of django.contrib.postgres.operations for SQLite
 /// Drops a view that an earlier migration created.
 ///
-/// It can be undone, because the state still has the statement that created the view.
+/// It can be undone, because the state still has the statement that created the view, rewritten for
+/// the renames since.
 package struct DeleteView: MigrationOperation, Equatable {
     package var name: String
 

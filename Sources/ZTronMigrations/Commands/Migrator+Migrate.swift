@@ -13,10 +13,22 @@ extension Migrator {
     ///   - app: The app to migrate, or `nil` for every app.
     ///   - name: The migration to end at, a prefix of it, or `zero`; `nil` for the latest.
     ///   - planOnly: `true` to stop after planning, as `migrate --plan`.
-    /// - Returns: The steps of the plan.
+    /// - Returns: With `planOnly` the steps of the plan, in plan order; otherwise the steps that ran, in
+    ///   the order they ran. The executor applies a forwards plan in the order of the full plan, as
+    ///   Django does, which can differ from plan order when a target's dependencies cross apps.
     func performMigrate(_ db: Connection, app: String?, name: String?, planOnly: Bool) throws -> [MigrationStep] {
+        try validate()
         let stopwatch = Stopwatch(now)
+        var ran = [MigrationStep]()
         let executor = try MigrationExecutor(self, connection: db) { [self] event in
+            switch event {
+            case .applySuccess(let migration, _):
+                ran.append(MigrationStep(migration.key, backwards: false))
+            case .unapplySuccess(let migration, _):
+                ran.append(MigrationStep(migration.key, backwards: true))
+            default:
+                break
+            }
             report(event, stopwatch)
         }
         try checkHistory(executor, db)
@@ -54,7 +66,7 @@ extension Migrator {
             write("Running post-migrate handlers for application \(registered.label)", at: 2)
             notify(.didMigrate(app: registered.label, plan: steps))
         }
-        return steps
+        return ran
     }
 
     /// Fails if a migration is applied before its dependencies, or if an app has several leaves.
@@ -223,6 +235,7 @@ extension Migrator {
 
     /// Deletes the history rows of an app's migrations that are no longer registered.
     func performPrune(_ db: Connection, _ app: String) throws -> [MigrationKey] {
+        try validate()
         let executor = try MigrationExecutor(self, connection: db)
         try checkHistory(executor, db)
         _ = try resolveTargets(executor, app: app, name: nil)
@@ -233,13 +246,15 @@ extension Migrator {
             loader.replacements[key]?.replaces.contains { toPrune.contains($0) } ?? false
         }
         guard blocked.isEmpty else {
-            throw MigrationError.command(
-                "Cannot use --prune because the following squashed migrations have their 'replaces' attributes " +
-                    "and may not be recorded as applied:\n" +
-                    blocked.map { "    \($0)" }.joined(separator: "\n") +
-                    "\nRe-run 'migrate' if they are not marked as applied, and remove 'replaces' attributes in " +
-                    "their Migration classes."
-            )
+            // Django writes the two notices at every verbosity, prunes nothing and returns.
+            write("  Cannot use --prune because the following squashed migrations have their 'replaces' attributes " +
+                  "and may not be recorded as applied:", .notice, at: 0)
+            for key in blocked {
+                write("    \(key)", at: 0)
+            }
+            write("  Re-run 'migrate' if they are not marked as applied, and remove 'replaces' attributes in " +
+                  "their Migration classes.", .notice, at: 0)
+            return []
         }
         for key in toPrune {
             write("  Pruning \(key)", .label, terminator: "")

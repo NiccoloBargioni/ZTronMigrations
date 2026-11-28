@@ -39,15 +39,75 @@ extension SchemaEditor {
         return objects.indices.filter(captured.contains).map { objects[$0] }
     }
 
-    /// Refuses a remake that renames or removes a column which a dependent object mentions:
+    /// The objects as a remake puts them back. While SQL is collected, a rename of the table has not
+    /// run, so the database still has their statements under the table's old name; SQLite rewrites
+    /// them the way the rename will, and the rename is taken back.
+    func afterCollectedRename(_ dependents: [Introspection.SchemaObject], of table: String) -> [Introspection.SchemaObject] {
+        let existing = existingTableName(table)
+        guard existing != table, !dependents.isEmpty, !existing.contains("?"), !table.contains("?"),
+              let renamed = schemaObjects(after: Table(existing).rename(Table(table))) else {
+            return dependents
+        }
+        return dependents.map { object in
+            renamed.first { $0.type == object.type && $0.name == object.name } ?? object
+        }
+    }
+
+    /// Refuses a remake that renames or removes a column which a dependent object refers to:
     /// putting the object back would only fail later, when the trigger fires or the view is read.
-    func requireNoRewrite(of dependents: [Introspection.SchemaObject], for columns: [String]) throws {
-        for object in dependents {
-            let identifiers = sqlIdentifiers(in: object.sql)
-            for column in columns where identifiers.contains(column.lowercased()) {
-                throw MigrationError.dependentObjectNeedsRewrite(object: object.label, column: column)
+    ///
+    /// SQLite says what refers to a column: it rewrites the statement of every trigger and view that
+    /// does when the column is renamed, so the column is renamed, the statements are compared, and
+    /// the rename is taken back. A word that only looks like the column, such as the `END` of a
+    /// trigger next to a column called `end`, is no reference. When SQLite cannot be asked, any
+    /// mention of the name as an identifier token counts, which can refuse too much but never too little.
+    func requireNoRewrite(of dependents: [Introspection.SchemaObject], for columns: [String],
+                          in table: String) throws {
+        guard !dependents.isEmpty else {
+            return
+        }
+        let existing = existingTableName(table)
+        for name in columns {
+            // The fork's statement compiler takes every `?` for a placeholder.
+            let renderable = !name.contains("?") && !existing.contains("?")
+            let probe = renderable ? Table(existing).renameColumn(column(name), to: column(Self.probeColumn)) : nil
+            if let renamed = probe.flatMap(schemaObjects(after:)) {
+                for object in dependents {
+                    let after = renamed.first { $0.type == object.type && $0.name == object.name }
+                    if after?.sql != object.sql {
+                        throw MigrationError.dependentObjectNeedsRewrite(object: object.label, column: name)
+                    }
+                }
+            } else {
+                for object in dependents where sqlIdentifiers(in: object.sql).contains(name.lowercased()) {
+                    throw MigrationError.dependentObjectNeedsRewrite(object: object.label, column: name)
+                }
             }
         }
+    }
+
+    /// A column name no table has, for the rename that asks SQLite what refers to a column.
+    private static let probeColumn = "ztron_migrations_probe_column"
+
+    /// The name of the savepoint around a statement that is run only to see what SQLite makes of it.
+    private static let probeSavepoint = "ztron_schema_probe"
+
+    /// The triggers and views as they would be after `alter`, an `ALTER TABLE ... RENAME` that is
+    /// run and taken back, or `nil` when it cannot run here.
+    ///
+    /// The statement goes to the connection directly, also while SQL is collected: nothing of it stays.
+    func schemaObjects(after alter: String) -> [Introspection.SchemaObject]? {
+        guard (try? connection.execute("SAVEPOINT \(Self.probeSavepoint)")) != nil else {
+            return nil
+        }
+        defer {
+            try? connection.execute("ROLLBACK TO SAVEPOINT \(Self.probeSavepoint)")
+            try? connection.execute("RELEASE SAVEPOINT \(Self.probeSavepoint)")
+        }
+        guard (try? connection.execute(alter)) != nil else {
+            return nil
+        }
+        return try? introspection.triggersAndViews()
     }
 
     /// Drops the objects: triggers first, because dropping a view takes its triggers with it.

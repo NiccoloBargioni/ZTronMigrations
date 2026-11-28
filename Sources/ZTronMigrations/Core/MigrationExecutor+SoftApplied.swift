@@ -25,8 +25,8 @@ extension MigrationExecutor {
         let afterState = try projectState.map { try migration.mutateState($0) }
             ?? loader.projectState(nodes: [migration.key], atEnd: true)
         let introspection = Introspection(connection)
-        // SQLite ignores the case of table names.
-        let existingTables = Set(try introspection.tableNames().map { $0.lowercased() })
+        // SQLite ignores the case of table names, for the letters A to Z only.
+        let existingTables = Set(try introspection.tableNames().map(\.sqliteFolded))
         var foundCreateModel = false
         var foundAddField = false
         // Make sure all create model and add field operations are done.
@@ -35,7 +35,7 @@ extension MigrationExecutor {
                 guard let model = try detectable(operation.model.name, of: migration, in: afterState) else {
                     continue
                 }
-                if !existingTables.contains(model.tableName.lowercased()) {
+                if !existingTables.contains(model.tableName.sqliteFolded) {
                     return (false, projectState)
                 }
                 foundCreateModel = true
@@ -44,8 +44,8 @@ extension MigrationExecutor {
                     continue
                 }
                 let column = model.effectiveFields[operation.name]?.column(named: operation.name) ?? operation.name
-                let columns = try introspection.columnNames(table: model.tableName).map { $0.lowercased() }
-                if !columns.contains(column.lowercased()) {
+                let columns = try introspection.columnNames(table: model.tableName).map(\.sqliteFolded)
+                if !columns.contains(column.sqliteFolded) {
                     return (false, projectState)
                 }
                 foundAddField = true

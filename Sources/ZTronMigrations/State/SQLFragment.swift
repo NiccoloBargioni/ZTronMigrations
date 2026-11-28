@@ -52,19 +52,34 @@ package struct SQLFragment: Hashable, Sendable, Expressible, CustomStringConvert
     }
 
     /// The fragment with the identifier tokens that name the column `old` naming `new` instead, which
-    /// is what SQLite does to the SQL of a table when one of its columns is renamed. A bare word in
-    /// front of `(` is a function, and is left alone.
+    /// is what SQLite does to the SQL of a table when one of its columns is renamed.
+    ///
+    /// A token spelled like the column is left alone where it cannot be the column: a bare word in
+    /// front of `(` is a function, a bare SQLite keyword is the keyword (`DESC`, `END`), what follows
+    /// `AS` is the type of a `CAST`, what follows `COLLATE` is a collation, and what stands in front of
+    /// a `.` is a table. A column that has the name of a keyword is found when it is quoted, as the
+    /// fragments the DSL builds quote every column.
     package func renaming(_ old: String, to new: String) -> SQLFragment {
         let folded = old.lowercased()
         let tokens = SQLTokenizer.tokens(template)
-        let renamed = tokens.enumerated().map { index, token -> String in
-            guard token.name == folded else {
-                return token.text
+        let significant = tokens.indices.filter { tokens[$0].kind != .whitespace && tokens[$0].kind != .comment }
+        var texts = tokens.map(\.text)
+        for (position, index) in significant.enumerated() where tokens[index].name == folded {
+            let isBare = tokens[index].kind == .word
+            let next = position + 1 < significant.count ? tokens[significant[position + 1]] : nil
+            // The words in front of the token, nearest first, up to the first token that is not a bare word.
+            let wordsBefore = significant[..<position].reversed().prefix { tokens[$0].kind == .word }
+                .map { tokens[$0].text.lowercased() }
+            let isFunction = isBare && next?.text == "("
+            let isKeyword = isBare && sqliteKeywords.contains(folded)
+            let isTypeName = wordsBefore.contains("as")
+            let isCollation = wordsBefore.first == "collate"
+            let isQualifier = next?.text == "."
+            if !isFunction, !isKeyword, !isTypeName, !isCollation, !isQualifier {
+                texts[index] = quoteName(new)
             }
-            let next = tokens[(index + 1)...].first { $0.kind != .whitespace && $0.kind != .comment }
-            return token.kind == .word && next?.text == "(" ? token.text : quoteName(new)
         }
-        return SQLFragment(sql: renamed.joined(), bindings)
+        return SQLFragment(sql: texts.joined(), bindings)
     }
 
     package var description: String {
@@ -84,3 +99,23 @@ package struct SQLFragment: Hashable, Sendable, Expressible, CustomStringConvert
 package func sameLiteral(_ lhs: Binding?, _ rhs: Binding?) -> Bool {
     quoteValue(lhs) == quoteValue(rhs)
 }
+
+/// The keywords of SQLite 3.54, in lower case (https://www.sqlite.org/lang_keywords.html, the list
+/// `sqlite3_keyword_name` gives). A bare word spelled like one is read as the keyword wherever the
+/// grammar allows it.
+let sqliteKeywords: Set<String> = [
+    "abort", "action", "add", "after", "all", "alter", "always", "analyze", "and", "as", "asc", "attach",
+    "autoincrement", "before", "begin", "between", "by", "cascade", "case", "cast", "check", "collate", "column",
+    "commit", "conflict", "constraint", "create", "cross", "current", "current_date", "current_time",
+    "current_timestamp", "database", "default", "deferrable", "deferred", "delete", "desc", "detach", "distinct",
+    "do", "drop", "each", "else", "end", "escape", "except", "exclude", "exclusive", "exists", "explain", "fail",
+    "filter", "first", "following", "for", "foreign", "from", "full", "generated", "glob", "group", "groups",
+    "having", "if", "ignore", "immediate", "in", "index", "indexed", "initially", "inner", "insert", "instead",
+    "intersect", "into", "is", "isnull", "join", "key", "last", "left", "like", "limit", "match", "materialized",
+    "natural", "no", "not", "nothing", "notnull", "null", "nulls", "of", "offset", "on", "or", "order", "others",
+    "outer", "over", "partition", "plan", "pragma", "preceding", "primary", "query", "raise", "range", "recursive",
+    "references", "regexp", "reindex", "release", "rename", "replace", "restrict", "returning", "right", "rollback",
+    "row", "rows", "savepoint", "select", "set", "table", "temp", "temporary", "then", "ties", "to", "transaction",
+    "trigger", "unbounded", "union", "unique", "update", "using", "vacuum", "values", "view", "virtual", "when",
+    "where", "window", "with", "without"
+]

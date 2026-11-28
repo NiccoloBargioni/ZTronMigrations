@@ -58,6 +58,19 @@ package func quoteValue(_ value: Binding?) -> String? {
 // MARK: - Python semantics
 
 /// `str < str` in Python: by code point, not by Unicode collation.
+extension String {
+    /// The string as SQLite folds a name to compare it: the letters `A` to `Z` in lower case and every
+    /// other character unchanged. SQLite ignores case in the ASCII range only, so `Ä` and `ä` differ.
+    package var sqliteFolded: String {
+        // Built from scalars, not with `String(bytes:encoding:)`, which drops a leading U+FEFF.
+        var folded = String.UnicodeScalarView()
+        for scalar in unicodeScalars {
+            folded.append(("A"..."Z").contains(scalar) ? Unicode.Scalar(UInt8(scalar.value) + 0x20) : scalar)
+        }
+        return String(folded)
+    }
+}
+
 package func pythonLess(_ lhs: String, _ rhs: String) -> Bool {
     lhs.unicodeScalars.lexicographicallyPrecedes(rhs.unicodeScalars)
 }

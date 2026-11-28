@@ -201,7 +201,7 @@ extension Field {
     /// - Parameter action: The action, or `nil` for none.
     /// - Returns: A copy of the field.
     public func onDelete(_ action: TableBuilder.Dependency?) -> Field {
-        with { $0.relation?.onDelete = action }
+        withRelation { $0.onDelete = action }
     }
 
     /// The `ON UPDATE` action of a foreign key.
@@ -209,7 +209,7 @@ extension Field {
     /// - Parameter action: The action, or `nil` for none.
     /// - Returns: A copy of the field.
     public func onUpdate(_ action: TableBuilder.Dependency?) -> Field {
-        with { $0.relation?.onUpdate = action }
+        withRelation { $0.onUpdate = action }
     }
 
     /// When a foreign key is checked. The default is `DEFERRABLE INITIALLY DEFERRED`, as Django emits.
@@ -217,14 +217,35 @@ extension Field {
     /// - Parameter mode: The mode, or `nil` for a constraint that is checked immediately.
     /// - Returns: A copy of the field.
     public func deferrable(_ mode: Deferrable?) -> Field {
-        with { $0.relation?.deferrable = mode }
+        withRelation { $0.deferrable = mode }
     }
 
     /// Keeps the relation in state but emits no `REFERENCES` clause. Django: `db_constraint=False`.
     ///
     /// - Returns: A copy of the field.
     public func unconstrained() -> Field {
-        with { $0.relation?.dbConstraint = false }
+        withRelation { $0.dbConstraint = false }
+    }
+
+    /// Changes a clause of the foreign key. A clause may be written before `references(_:_:)`: it is
+    /// kept on a relation without a target, which `references` then completes. A field that is left
+    /// with such a relation is a mistake `requireReferences` reports.
+    private func withRelation(_ change: (inout FieldRelation) -> Void) -> Field {
+        with {
+            var relation = $0.relation ?? FieldRelation(to: "")
+            change(&relation)
+            $0.relation = relation
+        }
+    }
+
+    /// Refuses a field with foreign key clauses that never got `references(_:_:)`.
+    func requireReferences(_ name: String, model: String) throws {
+        if relation?.to.isEmpty == true {
+            throw MigrationError.badMigration(
+                "The field \(pythonRepr(name)) of model \(model) has foreign key clauses (onDelete, onUpdate, " +
+                    "deferrable or unconstrained) but no references(_:_:)."
+            )
+        }
     }
 
     package func with(_ change: (inout Field) -> Void) -> Field {

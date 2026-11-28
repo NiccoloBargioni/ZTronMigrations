@@ -48,3 +48,34 @@ package struct GeneratedColumnDependencies: OperationDependencyProvider {
             .map { OperationDependency(key.app, key.name, $0.name, .remove) }
     }
 }
+
+// Django: the first dependencies of DeleteModel in
+// django.db.migrations.autodetector.MigrationAutodetector.generate_deleted_models
+/// The order a deleted model forces on the foreign keys that point at it: they are removed, or
+/// altered to point elsewhere, before the model is deleted.
+///
+/// The other order applies as well, which is why the rehearsal lets it through, but it cannot be
+/// unapplied: undoing the `RemoveField` first adds a foreign key to a model that is not back yet.
+/// Like the order of a generated column this is always derived, from the relations of the old state.
+package struct DeletedModelDependencies: OperationDependencyProvider {
+    package init() {}
+
+    package func dependencies(of operation: any MigrationOperation, appLabel: String, from: ProjectState,
+                              to: ProjectState) -> [OperationDependency] {
+        guard let operation = operation as? DeleteModel else {
+            return []
+        }
+        var dependencies = [OperationDependency]()
+        // We're referenced in another field's FK
+        for (related, references) in from.relations[ModelKey(appLabel, operation.name)].pairs {
+            for name in references.fields.keys {
+                dependencies.append(OperationDependency(related.app, related.name, name, .remove))
+                dependencies.append(OperationDependency(related.app, related.name, name, .alter))
+            }
+            for name in references.constraints.keys {
+                dependencies.append(OperationDependency(related.app, related.name, name, .removeIndexOrConstraint))
+            }
+        }
+        return dependencies
+    }
+}

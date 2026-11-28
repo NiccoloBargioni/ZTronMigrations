@@ -15,8 +15,23 @@ extension MigrationAuthor {
     func runCommandLine(_ arguments: [String], databases: [String: Connection], console: (any MigrationOutput)? = nil,
                         prompt: any PromptIO = TerminalPrompt()) -> Int32 {
         let fallback = console ?? ConsoleOutput()
+        // Django: django.core.management.ManagementUtility.execute and fetch_command, which answer
+        // before any command parses its arguments: no command is `help`, and an unknown one exits with 1.
+        let rest = Array(arguments.dropFirst())
+        let asksForHelp = rest.isEmpty || rest.first == "help" || rest == ["--help"] || rest == ["-h"]
+        let named = rest.first == "help" ? rest.dropFirst().first : (asksForHelp ? nil : rest.first)
+        if let named, !CommandLineParser.commands.contains(named) {
+            let program = arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "manage.py"
+            fallback.write("Unknown command: \(pythonRepr(named))\nType '\(program) help' for usage.", style: .error,
+                           terminator: "\n")
+            return 1
+        }
+        if asksForHelp {
+            fallback.write(CommandLineParser.help(named ?? ""), style: .plain, terminator: "")
+            return 0
+        }
         do {
-            let command = try CommandLineParser.parse(Array(arguments.dropFirst()))
+            let command = try CommandLineParser.parse(rest)
             let colours: Bool? = command.has("force-color") ? true : (command.has("no-color") ? false : nil)
             // With `--scriptable` the log goes to the error stream, and Django removes that stream's style.
             let output = console ?? ConsoleOutput(coloured: command.has("scriptable") ? false : colours)
@@ -184,7 +199,8 @@ extension MigrationAuthor {
         }
         let positionals = command.positionals
         let start = positionals.count == 3 ? positionals[1] : nil
-        let candidates = try author.squashCandidates(positionals[0], from: start, through: positionals[positionals.count - 1])
+        let candidates = try author.squashCandidates(positionals[0], from: start, through: positionals[positionals.count - 1],
+                                                     asks: !command.has("no-input"))
         if !command.has("no-input") {
             var answer: String?
             repeat {

@@ -4,6 +4,7 @@ extension Migrator {
     // Django: django.core.management.commands.sqlmigrate.Command.handle
     /// The SQL a migration runs, without running it.
     func sqlText(_ db: Connection, _ app: String, _ name: String, backwards: Bool) throws -> String {
+        try validate()
         // Load up a loader to get all the migration data, but don't replace migrations.
         let loader = try MigrationLoader(self, connection: db, replaceMigrations: false)
         // Resolve the arguments into a migration.

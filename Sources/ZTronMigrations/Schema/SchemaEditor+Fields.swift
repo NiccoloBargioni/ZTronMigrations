@@ -30,6 +30,12 @@ extension SchemaEditor {
         guard !needsRemake, let spec = try columnSpec(name, field, of: model, in: state) else {
             return try remakeTable(model, in: state, creating: (name, field))
         }
+        if let expression = field.generated?.expression {
+            // As for a table that is created: SQLite would read a name no column has as a string.
+            var fields = model.effectiveFields
+            fields[name] = field
+            try requireColumns(of: expression, in: fields, of: model, "the generated column \(pythonRepr(name))")
+        }
         let table = model.tableName
         try Self.requireRenderable(table)
         try execute(Table(table).addColumn(spec))

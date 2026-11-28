@@ -22,6 +22,13 @@ enum ZTronSchema {
 
     static let migrator = Migrator()
         .app("ztron", initial, toolRating)
+
+    /// The model as it is declared now, which `makeMigrations` compares with the history.
+    static let tool = Model("Tool")
+        .field("name", Field(String.self).primaryKey())
+        .field("rating", Field(Double.self).null())
+        .field("notes", Field(String.self).null())
+        .table("TOOL")
 }
 
 try ZTronSchema.migrator.migrate(db)

@@ -135,7 +135,7 @@ package enum CommandLineParser {
             spelling = String(argument.prefix(2))
             attached = String(argument.dropFirst(2))
         }
-        let long = aliases[spelling] ?? spelling
+        let long = try unabbreviated(aliases[spelling] ?? spelling, grammar, command.name)
         let key = String(long.dropFirst(2))
         if grammar.switches.contains(key) || commonSwitches.contains(key), long.hasPrefix("--") {
             guard attached == nil else {
@@ -150,6 +150,26 @@ package enum CommandLineParser {
         } else {
             throw usage("unrecognized arguments: \(argument)", command.name)
         }
+    }
+
+    // Python: argparse.ArgumentParser._get_option_tuples, with `allow_abbrev`
+    /// A long option given by a prefix that only one option of the command starts with, written out.
+    /// Anything else is returned as it is.
+    ///
+    /// - Throws: A usage error when several options start with the prefix. argparse lists them in
+    ///   the order they were added; here they are sorted.
+    private static func unabbreviated(_ long: String, _ grammar: Grammar, _ command: String) throws -> String {
+        let known = grammar.switches.union(grammar.options).union(commonSwitches).union(commonOptions)
+        guard long.hasPrefix("--"), !known.contains(String(long.dropFirst(2))) else {
+            return long
+        }
+        let spellings = known.map { "--\($0)" } + aliases.keys.filter { $0.hasPrefix("--") }
+        let matches = spellings.filter { $0.hasPrefix(long) }.sorted()
+        let options = Set(matches.map { aliases[$0] ?? $0 })
+        if options.count > 1 {
+            throw usage("ambiguous option: \(long) could match \(matches.joined(separator: ", "))", command)
+        }
+        return options.first ?? long
     }
 
     private static func checkPositionals(_ command: ParsedCommand, _ grammar: Grammar) throws {

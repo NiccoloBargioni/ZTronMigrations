@@ -74,6 +74,11 @@ extension FieldOperation {
         guard case .blocked = reduction else {
             return reduction
         }
+        // A generated column reads columns of its model, and which fields those are cannot be told
+        // here, so no operation on a field of that model changes places with it.
+        if carriedField?.generated != nil, let other = operation as? any FieldOperation, isSameModelOperation(other) {
+            return .blocked
+        }
         return operation.referencesField(modelName, name, appLabel) ? .blocked : .optimizeThrough
     }
 }
@@ -94,9 +99,9 @@ extension Field {
     /// Whether the field refers to a field of its own model by name.
     ///
     /// A foreign key's `from_fields` is `["self"]` in Django, which the first test reproduces. The
-    /// expression of a generated column is stored as SQL, so it is scanned for the name as an
-    /// identifier. The members of a composite primary key count as well, where Django looks at
-    /// neither `field_names` nor anything else: "if in doubt, return True".
+    /// expression of a generated column is stored as SQL that names columns, so a generated column
+    /// counts as referring to every field. The members of a composite primary key count as well,
+    /// where Django looks at neither `field_names` nor anything else: "if in doubt, return True".
     func referencesLocally(_ name: String) -> Bool {
         if relation != nil, name == "self" {
             return true
@@ -104,7 +109,10 @@ extension Field {
         if compositeFields?.contains(name) == true {
             return true
         }
-        return generatedExpressionMentions(name)
+        // The expression names columns, and `name` is a field: one that lives in a column of another
+        // name (`column(_:)`) would not be found. Without the model there is no telling, so a
+        // generated column counts as referring to every field of its model: "if in doubt, return True".
+        return generated != nil
     }
 
     /// The SQL fragments the field carries: the expression of a generated column and its `DEFAULT`.
@@ -155,6 +163,7 @@ package struct AddField: FieldOperation, Equatable {
 
     package func validate() throws {
         try OperationFragments.validate(field.fragments, model: modelName)
+        try field.requireReferences(name, model: modelName)
     }
 
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
@@ -306,6 +315,7 @@ package struct AlterField: FieldOperation, Equatable {
 
     package func validate() throws {
         try OperationFragments.validate(field.fragments, model: modelName)
+        try field.requireReferences(name, model: modelName)
     }
 
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {

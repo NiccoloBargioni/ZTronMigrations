@@ -57,8 +57,9 @@ extension Migrator {
     /// - Parameters:
     ///   - db: The database whose history is pruned.
     ///   - app: The label of the app.
-    /// - Returns: The keys whose rows were deleted.
-    /// - Throws: `MigrationError.command` when a squash still has to be recorded first.
+    /// - Returns: The keys whose rows were deleted. Empty when a squash still has to be recorded
+    ///   first, which is written to the output as Django writes it.
+    /// - Throws: `MigrationError` for inconsistent declarations or history.
     @discardableResult
     public func prune(_ db: Connection, _ app: String) throws -> [MigrationKey] {
         try performPrune(db, app)
@@ -80,7 +81,8 @@ extension Migrator {
     ///   - db: The database to inspect.
     ///   - apps: The apps to show; all of them when empty.
     /// - Returns: The listing, one line per migration under a line per app.
-    /// - Throws: `MigrationError.command` for an unknown app label.
+    /// - Throws: `MigrationError.command` for an unknown app label, and `MigrationError` for
+    ///   inconsistent declarations.
     public func show(_ db: Connection, _ apps: String...) throws -> String {
         try listText(db, apps)
     }
@@ -91,7 +93,8 @@ extension Migrator {
     ///   - db: The database to inspect.
     ///   - apps: The apps whose migrations the plan must reach; all of them when empty.
     /// - Returns: The plan, one line per migration in the order they would be applied.
-    /// - Throws: `MigrationError.command` for an unknown app label.
+    /// - Throws: `MigrationError.command` for an unknown app label, and `MigrationError` for
+    ///   inconsistent declarations.
     public func showPlan(_ db: Connection, _ apps: String...) throws -> String {
         try planText(db, apps)
     }

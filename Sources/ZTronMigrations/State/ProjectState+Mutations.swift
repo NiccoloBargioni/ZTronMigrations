@@ -42,6 +42,11 @@ extension ProjectState {
             throw Self.missingModel(appLabel, oldName)
         }
         renamed.name = newName
+        // The triggers and views follow the table before the state loses its old name.
+        if let old = models[oldKey] {
+            renameTableInSchemaObjects(old.tableName, to: renamed.tableName)
+        }
+        renameModelInSchemaObjects(oldKey, to: newName)
         insert(renamed)
         // Repoint all fields pointing to the old model to the new one.
         let repointed = repoint(references(to: oldKey), to: "\(appLabel).\(newName)")
@@ -164,6 +169,10 @@ extension ProjectState {
                                      preserveDefault: Bool) throws {
         let field = preserveDefault ? field : field.with { $0.defaultValue = .notProvided }
         let key = ModelKey(appLabel, modelName)
+        // A field that moves to another column takes the triggers and views that mention it along.
+        if let model = models[key], let old = model.fields[name], old.isConcrete, field.isConcrete {
+            renameColumnInSchemaObjects(model.tableName, old.column(named: name), to: field.column(named: name))
+        }
         let oldField = try modify(appLabel, modelName) { model -> Field in
             guard let oldField = model.fields[name] else {
                 throw Self.missingField(appLabel, modelName, name)
@@ -193,6 +202,10 @@ extension ProjectState {
     package mutating func renameField(_ appLabel: String, _ modelName: String, _ oldName: String,
                                       _ newName: String) throws {
         let key = ModelKey(appLabel, modelName)
+        // The triggers and views follow the column before the state loses its old name.
+        if let model = models[key], let field = model.fields[oldName], field.isConcrete {
+            renameColumnInSchemaObjects(model.tableName, field.column(named: oldName), to: field.column(named: newName))
+        }
         // Rename the field.
         let (found, replaced) = try modify(appLabel, modelName) { model -> (Field, Field?) in
             guard let found = model.fields.remove(oldName) else {

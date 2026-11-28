@@ -19,7 +19,7 @@ extension IndexOperation {
     }
 }
 
-private extension Index {
+extension Index {
     // Django: django.db.models.indexes.Index.__init__, the checks that apply to SQLite
     /// The checks Django performs when an index is constructed.
     func validate() throws {

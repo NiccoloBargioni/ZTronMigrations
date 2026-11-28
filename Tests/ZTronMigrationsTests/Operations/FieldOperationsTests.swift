@@ -71,7 +71,9 @@ class FieldOperationTests: FieldOperationTestCase {
                                  field: .generated(foo + bar, as: .integer(), stored: true))
         XCTAssertTrue(operation.referencesField("Model", "foo", "migrations"))
         XCTAssertTrue(operation.referencesField("Model", "bar", "migrations"))
-        XCTAssertFalse(operation.referencesField("Model", "alien", "migrations"))
+        // The expression names columns, and a field may live in a column of another name, so a
+        // generated column counts as referring to every field of its own model.
+        XCTAssertTrue(operation.referencesField("Model", "alien", "migrations"))
         XCTAssertFalse(operation.referencesField("Other", "foo", "migrations"))
     }
 

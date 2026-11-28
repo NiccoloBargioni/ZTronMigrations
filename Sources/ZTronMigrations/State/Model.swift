@@ -327,6 +327,7 @@ extension Model {
         for index in indexes where !index.fields.isEmpty && !index.expressions.isEmpty {
             throw MigrationError.badMigration("Index.fields and expressions are mutually exclusive.")
         }
+        try validateParts()
         let fragments = indexes.flatMap { $0.expressions + ($0.condition.map { [$0] } ?? []) } +
             constraints.flatMap(\.fragments) +
             fields.pairs.compactMap { $0.field.generated?.expression } +
@@ -336,6 +337,31 @@ extension Model {
                 "The SQL fragment \(pythonRepr(fragment.template)) of model \(name) must contain exactly one " +
                     "'?' per bound value, and only as a placeholder."
             )
+        }
+    }
+
+    /// The checks Django performs when the parts of a model are constructed: its indexes, its
+    /// composite primary key, its foreign keys and its constraints.
+    private func validateParts() throws {
+        // Django: django.db.models.indexes.Index.__init__, which AddIndex runs for the index it carries.
+        for index in indexes {
+            try index.validate()
+        }
+        // Django: django.db.models.fields.composite.CompositePrimaryKey.__init__
+        for members in fields.pairs.compactMap(\.field.compositeFields) {
+            if members.isEmpty || Set(members).count != members.count {
+                throw MigrationError.badMigration("CompositePrimaryKey args must be unique strings.")
+            }
+            if members.count == 1 {
+                throw MigrationError.badMigration("CompositePrimaryKey must include at least two fields.")
+            }
+        }
+        for (fieldName, field) in fields.pairs {
+            try field.requireReferences(fieldName, model: name)
+        }
+        // What AddConstraint checks about the constraint it carries: the two sides of a foreign key.
+        for constraint in constraints {
+            try constraint.validate(model: name)
         }
     }
 }

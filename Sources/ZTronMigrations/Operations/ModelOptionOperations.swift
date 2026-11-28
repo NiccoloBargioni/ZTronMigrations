@@ -112,6 +112,10 @@ package struct AlterModelTable: ModelOptionOperation, Equatable {
 
     // Django: django.db.migrations.operations.models.AlterModelTable.state_forwards
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
+        if let model = state.models[ModelKey(appLabel, nameLower)] {
+            // The triggers and views follow the table, as SQLite makes the stored ones do.
+            state.renameTableInSchemaObjects(model.tableName, to: model.with { $0.dbTable = table }.tableName)
+        }
         try state.alterModel(appLabel, nameLower) { $0.dbTable = table }
     }
 

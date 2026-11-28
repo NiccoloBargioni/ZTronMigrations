@@ -287,6 +287,8 @@ extension MigrationAuthor {
     /// Runs one of Django's commands with Django's arguments: `migrate`, `showmigrations`,
     /// `sqlmigrate`, `makemigrations`, `squashmigrations`, `optimizemigration`.
     ///
+    ///     import Foundation   // for exit(_:)
+    ///
     ///     exit(author.commandLine(CommandLine.arguments, databases: ["default": db]))
     ///
     /// - Parameters:
