@@ -281,6 +281,38 @@ class SquashAndOptimizeTests: XCTestCase {
         let broken = Migrator().app("ztron", Migration("0001_initial").runSQL("CREATE TABLE"))
         XCTAssertThrowsError(try broken.authoring().rehearse())
     }
+    // MARK: - Views with triggers
+
+    // The squash is rehearsed on a schema that holds a trigger on a view.
+    func test_squash_rehearsesARangeThatStartsAfterATriggerOnAView() throws {
+        let history = Migrator().app(
+            "ztron",
+            ViewDependents.initial,
+            Migration("0002_tool").after("0001_initial").createModel(tool),
+            Migration("0003_tool_rating").after("0002_tool").addField("Tool", "rating", .float().null())
+        )
+        XCTAssertEqual(MigrationKey("ztron", "0002_tool_squashed_0003_tool_rating"),
+                       try author(history).squash("ztron", from: "0002", through: "0003"))
+    }
+
+    // SQLite drops a view's triggers with it, so the optimizer cannot drop a view together with its
+    // deletion across a trigger on the view: the trigger would be left on a view that never exists.
+    func test_squash_keepsAViewThatATriggerIsOn() throws {
+        let initial = Migration("0001_initial").initial().createModel(ViewDependents.gallery)
+            .createView("names", ViewDependents.namesSQL(), dependsOn: ["Gallery"])
+            .createTrigger("names_insert", on: "names", ViewDependents.namesInsert)
+        let deleted = Migrator().app("ztron", initial, Migration("0002_delete_names").after("0001_initial").deleteView("names"))
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0002_delete_names"),
+                       try author(deleted).squash("ztron", through: "0002"))
+        let recreated = Migrator().app("ztron", initial, Migration("0002_names").after("0001_initial")
+            .deleteView("names").createView("names", ViewDependents.namesSQL(changed: true), dependsOn: ["Gallery"]))
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0002_names"),
+                       try author(recreated).squash("ztron", through: "0002"))
+        let source = try XCTUnwrap(files.read("0001_squashed_0002_names.swift", app: "ztron"))
+        let create = try XCTUnwrap(source.range(of: ".createView(\"names\""))
+        let trigger = try XCTUnwrap(source.range(of: ".createTrigger(\"names_insert\""))
+        XCTAssertLessThan(create.lowerBound, trigger.lowerBound, source)
+    }
 }
 
 class RehearsalTests: XCTestCase {
@@ -302,6 +334,12 @@ class RehearsalTests: XCTestCase {
             .runSwift { _ in throw Unreachable() }
         try Rehearsal.run([next], from: state(after: initial))
         try Rehearsal.run([], from: state(after: initial))
+    }
+
+    // The old schema is built views first: a trigger on a view needs the view to exist.
+    func test_run_buildsAViewBeforeTheTriggerOnIt() throws {
+        let next = Migration("0002_tool").bound(to: "ztron").after("0001_initial").createModel(Model("Tool"))
+        try Rehearsal.run([next], from: state(after: ViewDependents.initial.bound(to: "ztron")))
     }
 
     func test_run_followsTheStateAnOperationAccountsFor() throws {
@@ -361,4 +399,5 @@ class RehearsalTests: XCTestCase {
             )
         }
     }
+
 }

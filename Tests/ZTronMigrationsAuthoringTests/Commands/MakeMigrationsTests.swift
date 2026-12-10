@@ -593,4 +593,34 @@ class MakeMigrationsTests: XCTestCase {
             XCTAssertEqual([], try author(typed).makeMigrations(), spelling)
         }
     }
+
+    // MARK: - Views that others depend on
+
+    // The rehearsal builds the old schema's views before its triggers, so a trigger on a view does not
+    // stop a run, whatever it detects.
+    func test_makeMigrations_rehearsesAHistoryWithATriggerOnAView() throws {
+        let declared = ViewDependents.declared(Migrator().app("ztron", ViewDependents.initial), adding: tool)
+        XCTAssertTrue(try author(declared).hasChanges())
+        XCTAssertEqual([MigrationKey("ztron", "0002_tool")], try author(declared).makeMigrations())
+    }
+
+    // A changed view is dropped and created again. SQLite drops its triggers with it, and while it is
+    // gone a view or a trigger that names it breaks the rebuild of GALLERY; so all of them are dropped
+    // in front of the view and created again behind it.
+    func test_makeMigrations_recreatesWhatARecreatedViewTakesDown() throws {
+        let declared = ViewDependents.declared(Migrator().app("ztron", ViewDependents.initial),
+                                               gallery: ViewDependents.wideGallery, namesChanged: true)
+        XCTAssertEqual(1, try author(declared).makeMigrations().count)
+        XCTAssertEqual([
+            "    - Delete trigger log_names",
+            "    - Delete trigger names_insert",
+            "    - Delete view summary",
+            "    - Delete view names",
+            "    ~ Alter field title on gallery",
+            "    + Create view names",
+            "    + Create view summary",
+            "    + Create trigger names_insert on model names",
+            "    + Create trigger log_names on model Log"
+        ], output.text.split(separator: "\n").dropFirst(2).map(String.init))
+    }
 }

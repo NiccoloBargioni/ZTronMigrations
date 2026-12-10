@@ -129,4 +129,50 @@ class MigrationAutodetectorExtensionTests: AutodetectorTestCase {
         assertNumberMigrations(changes, "testapp", 1)
         assertMigrationDependencies(changes, "testapp", 0, [])
     }
+
+    // SQLite drops a view's triggers with it, so a view that is created again takes its triggers along.
+    func test_triggersOnARecreatedView_areRecreatedWithIt() throws {
+        let before = state([Fixture.authorName], triggers: [trigger("names_insert", on: "names"), trigger("audit")],
+                           views: [view("names", "CREATE VIEW \"names\" AS SELECT 1")])
+        let after = state([Fixture.authorName], triggers: [trigger("names_insert", on: "names"), trigger("audit")],
+                          views: [view("names", "CREATE VIEW \"names\" AS SELECT 2")])
+        let changes = try detect(before, after)
+        assertNumberMigrations(changes, "testapp", 1)
+        assertOperationTypes(changes, "testapp", 0, ["DeleteTrigger", "DeleteView", "CreateView", "CreateTrigger"])
+        XCTAssertEqual(try operation(changes, "testapp", 0, 0), DeleteTrigger(name: "names_insert"))
+        XCTAssertEqual(try operation(changes, "testapp", 0, 3),
+                       CreateTrigger(name: "names_insert", model: "names", sql: "CREATE TRIGGER ..."))
+    }
+
+    // While a view is gone, a view or a trigger that names it breaks every rename or rebuild of a table,
+    // so it is dropped in front of the view and created again behind it, and so is what names it in turn.
+    // Objects of other apps are left alone: one migration per app cannot put them around the view.
+    func test_whatNamesARecreatedView_isRecreatedWithIt() throws {
+        let logNames = "CREATE TRIGGER \"log_names\" AFTER INSERT ON \"Author\" BEGIN INSERT INTO \"names\" VALUES (1); END"
+        let triggers = [trigger("log_names", on: "Author", logNames), trigger("audit")]
+        let views = [view("names", "CREATE VIEW \"names\" AS SELECT 1"),
+                     view("summary", "CREATE VIEW \"summary\" AS SELECT * FROM \"names\""),
+                     view("counts", "CREATE VIEW \"counts\" AS SELECT count(*) FROM \"summary\""),
+                     view("other", "CREATE VIEW \"other\" AS SELECT 3")]
+        var before = state([Fixture.authorName], triggers: triggers, views: views)
+        before.views.append(view("elsewhere", "CREATE VIEW \"elsewhere\" AS SELECT * FROM \"names\"", app: "otherapp"))
+        before.triggers.append(trigger("names_mirror", on: "testapp.names", app: "otherapp"))
+        var after = state([Fixture.authorNameLonger], triggers: triggers,
+                          views: [view("names", "CREATE VIEW \"names\" AS SELECT 2")] + views.dropFirst())
+        after.views.append(before.views[4])
+        after.triggers.append(before.triggers[2])
+        let changes = try detect(before, after)
+        assertNumberMigrations(changes, "testapp", 1)
+        assertOperationTypes(changes, "testapp", 0, ["DeleteTrigger", "DeleteView", "DeleteView", "DeleteView", "AlterField",
+                                                     "CreateView", "CreateView", "CreateView", "CreateTrigger"])
+        XCTAssertEqual(try operation(changes, "testapp", 0, 0), DeleteTrigger(name: "log_names"))
+        XCTAssertEqual(try operation(changes, "testapp", 0, 1), DeleteView(name: "counts"))
+        XCTAssertEqual(try operation(changes, "testapp", 0, 2), DeleteView(name: "summary"))
+        XCTAssertEqual(try operation(changes, "testapp", 0, 3), DeleteView(name: "names"))
+        XCTAssertEqual((try operation(changes, "testapp", 0, 5) as CreateView).name, "names")
+        XCTAssertEqual(try operation(changes, "testapp", 0, 6), CreateView(name: "summary", sql: views[1].sql))
+        XCTAssertEqual((try operation(changes, "testapp", 0, 7) as CreateView).name, "counts")
+        XCTAssertEqual(try operation(changes, "testapp", 0, 8), CreateTrigger(name: "log_names", model: "Author", sql: logNames))
+        XCTAssertEqual(changes.count, 1, "otherapp gets no migration")
+    }
 }

@@ -42,3 +42,9 @@
 * `swappable(_:_:)` with an empty model swaps no model out, as an empty setting does in Django
 * `deleteView` takes the triggers on the view out of the state, as SQLite drops them with it, and
   unapplying it creates them again
+* A rehearsal creates the views of the old schema before its triggers, so a trigger on a view no
+  longer stops `makemigrations`, `hasChanges()` or `squashmigrations` with "no such table"
+* A view that `makemigrations` drops and creates again takes along the triggers on it, which
+  SQLite drops with it, and the views and triggers of its app that name it, which would break a
+  table rename or remake while it is gone
+* The optimizer no longer folds a view into its deletion across a trigger on the view

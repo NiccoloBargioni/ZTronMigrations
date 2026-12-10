@@ -65,12 +65,13 @@ package struct CreateView: MigrationOperation, Equatable {
     }
 
     /// A view followed by its deletion is nothing. Other operations can be optimized across the view
-    /// as long as they leave the models it selects from alone.
+    /// as long as they leave the view and the models it selects from alone: a trigger on the view
+    /// stops it, since SQLite would drop the trigger with the view.
     package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
         if let delete = operation as? DeleteView, delete.name == name {
             return .replace([])
         }
-        return reduceThrough(operation, appLabel, references: dependsOn)
+        return reduceThrough(operation, appLabel, references: [name] + dependsOn)
     }
 }
 
