@@ -43,6 +43,10 @@ public struct Constraint: Equatable, Sendable {
     package var name: String
     package var kind: Kind
 
+    /// What a typed form could not lower, in the order it was found. The operation that carries the
+    /// constraint throws the first one.
+    package var issues: [String] = []
+
     package init(name: String, kind: Kind) {
         self.name = name
         self.kind = kind
@@ -50,11 +54,14 @@ public struct Constraint: Equatable, Sendable {
 
     /// `CONSTRAINT "name" CHECK (condition)`.
     ///
+    /// SQL that is one bound value, which is what a Swift value such as a `String` passed here
+    /// becomes, is recorded in `issues`: a bound value is not parsed as SQL.
+    ///
     /// - Parameters:
     ///   - name: The name of the constraint.
     ///   - condition: The condition, written with the SQLite.swift DSL.
     public static func check(_ name: String, _ condition: Expressible) -> Constraint {
-        Constraint(name: name, kind: .check(SQLFragment(condition)))
+        Constraint(name: name, kind: .check(SQLFragment(condition))).recordingBoundValues([condition])
     }
 
     /// `CONSTRAINT "name" UNIQUE (fields)`.
@@ -68,6 +75,9 @@ public struct Constraint: Equatable, Sendable {
 
     /// A unique constraint on fields, optionally limited to the rows that satisfy a condition.
     ///
+    /// SQL that is one bound value, which is what a Swift value such as a `String` passed here
+    /// becomes, is recorded in `issues`: a bound value is not parsed as SQL.
+    ///
     /// - Parameters:
     ///   - name: The name of the constraint.
     ///   - fields: The fields that are unique together.
@@ -75,9 +85,13 @@ public struct Constraint: Equatable, Sendable {
     public static func unique(_ name: String, _ fields: [String], where condition: Expressible? = nil) -> Constraint {
         Constraint(name: name, kind: .unique(fields: fields, expressions: [],
                                              condition: condition.map { SQLFragment($0) }))
+            .recordingBoundValues([condition].compactMap { $0 })
     }
 
     /// A unique index on expressions.
+    ///
+    /// SQL that is one bound value, which is what a Swift value such as a `String` passed here
+    /// becomes, is recorded in `issues`: a bound value is not parsed as SQL.
     ///
     /// - Parameters:
     ///   - name: The name of the constraint.
@@ -87,6 +101,7 @@ public struct Constraint: Equatable, Sendable {
                               where condition: Expressible? = nil) -> Constraint {
         Constraint(name: name, kind: .unique(fields: [], expressions: expressions.map { SQLFragment($0) },
                                              condition: condition.map { SQLFragment($0) }))
+            .recordingBoundValues(expressions + [condition].compactMap { $0 })
     }
 
     /// `CONSTRAINT "name" FOREIGN KEY (fields) REFERENCES model (toFields)`, of any arity.
@@ -105,6 +120,15 @@ public struct Constraint: Equatable, Sendable {
         Constraint(name: name, kind: .foreignKey(ForeignKey(fields: fields, to: model, toFields: toFields,
                                                             onUpdate: onUpdate, onDelete: onDelete,
                                                             deferrable: deferrable)))
+    }
+
+    /// Records S10 for each piece of SQL that is one bound value: a Swift value passed where SQL is expected.
+    private func recordingBoundValues(_ sql: [any Expressible]) -> Constraint {
+        var copy = self
+        copy.issues += sql.filter(DeclarationIssue.isBoundValue).map {
+            DeclarationIssue.boundValue($0, of: "constraint \(pythonRepr(name))")
+        }
+        return copy
     }
 
     /// The foreign key, when the constraint is one.

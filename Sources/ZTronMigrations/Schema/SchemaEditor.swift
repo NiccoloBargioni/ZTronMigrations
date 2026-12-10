@@ -263,7 +263,9 @@ extension SchemaEditor {
         collectSQL ? collectedTableRenames[table] ?? table : table
     }
 
-    /// Refuses a name the fork's statement compiler cannot render: it takes every `?` for a placeholder.
+    /// Refuses a name or a type with a `?`. The fork reads a `?` inside a quoted name as text, but a type
+    /// is written unquoted, and the package keeps one rule for both: a `?` in a schema statement is
+    /// only ever a placeholder.
     static func requireRenderable(_ name: String) throws {
         if name.contains("?") {
             throw MigrationError.badMigration(

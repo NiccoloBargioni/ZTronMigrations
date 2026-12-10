@@ -155,6 +155,80 @@ class SquashAndOptimizeTests: XCTestCase {
         XCTAssertEqual([], files.names)
     }
 
+    // D12: a self reference by name follows a rename the squash folds into the model's creation.
+    func test_squash_foldsARenameIntoASelfReferencingModel() throws {
+        let renamed = Migrator().app(
+            "ztron",
+            Migration("0001_initial").initial()
+                .createModel(Model("GALLERY").table("GALLERY").field("parent", .foreignKey("GALLERY").null())),
+            Migration("0002_rename").after("0001_initial")
+                .renameModel("GALLERY", to: "PICTURE").alterModelTable("PICTURE", to: "PICTURE")
+        )
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0002_rename"),
+                       try author(renamed, verbosity: 0).squash("ztron", through: "0002"))
+        let source = try XCTUnwrap(files.read("0001_squashed_0002_rename.swift", app: "ztron"))
+        XCTAssertEqual(1, source.components(separatedBy: ".createModel(").count - 1, source)
+        XCTAssertTrue(source.contains("Model(\"PICTURE\")"), source)
+        XCTAssertTrue(source.contains(".table(\"PICTURE\")"), source)
+        XCTAssertTrue(source.contains(".foreignKey(\"ztron.PICTURE\")"), source)
+        XCTAssertFalse(source.contains("GALLERY"), source)
+        XCTAssertFalse(source.contains(".renameModel("), source)
+    }
+
+    // §5.2: the optimizer folds the typed rename into the model's creation, unless an operation between
+    // them names the model.
+    func test_squash_foldsATypedRenameIntoTheModelsCreation() throws {
+        let gallery = Model("GALLERY").table("GALLERY").field("name", .char(40))
+        let rename = Migration("0002_rename").after("0001_initial").renameModel(Table("GALLERY"), to: Table("PICTURE"))
+        let alone = Migrator().app("ztron", Migration("0001_initial").initial().createModel(gallery), rename)
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0002_rename"), try author(alone, verbosity: 0).squash("ztron", through: "0002"))
+        let source = try XCTUnwrap(files.read("0001_squashed_0002_rename.swift", app: "ztron"))
+        XCTAssertEqual(1, source.components(separatedBy: ".createModel(").count - 1, source)
+        XCTAssertTrue(source.contains(".createModel(Model(\"PICTURE\")"), source)
+        XCTAssertTrue(source.contains(".table(\"PICTURE\")"), source)
+        XCTAssertFalse(source.contains("GALLERY"), source)
+
+        files = MemoryFiles()
+        let between = Migrator().app("ztron", Migration("0001_initial").initial().createModel(gallery)
+            .createModel(Model("TOOL").table("TOOL").field("gallery", .foreignKey("GALLERY"))), rename)
+        _ = try author(between, verbosity: 0).squash("ztron", through: "0002")
+        let four = try XCTUnwrap(files.read("0001_squashed_0002_rename.swift", app: "ztron"))
+        XCTAssertEqual(2, four.components(separatedBy: ".createModel(").count - 1, four)
+        XCTAssertTrue(four.contains(".renameModel(\"GALLERY\", to: \"PICTURE\")"), four)
+        XCTAssertTrue(four.contains(".alterModelTable(\"PICTURE\", to: \"PICTURE\")"), four)
+    }
+
+    // §6.6: a typed runSQL with several statements and a reverse is written as the list form, which
+    // builds the operation the history holds.
+    func test_squash_writesTypedRunSQLAsAList() throws {
+        let galleries = Table("GALLERY"), title = SQLite.Expression<String>("title")
+        let welcome = Migration("0002_welcome").after("0001_initial")
+            .runSQL(statements: galleries.insert(title <- "Welcome"), galleries.insert(title <- "Hello"),
+                    reverse: [galleries.filter(title == "Welcome").delete()])
+        let history = Migrator().app("ztron", Migration("0001_initial").initial()
+            .createModel(Model("GALLERY").table("GALLERY").field("title", .char(40))), welcome)
+        XCTAssertEqual(MigrationKey("ztron", "0001_squashed_0002_welcome"),
+                       try author(history, verbosity: 0).squash("ztron", through: "0002"))
+        let source = try XCTUnwrap(files.read("0001_squashed_0002_welcome.swift", app: "ztron"))
+        XCTAssertTrue(source.contains(#"""
+                    .runSQL(bound: [
+                        ("INSERT INTO \"GALLERY\" (\"title\") VALUES (?)", ["Welcome"]),
+                        ("INSERT INTO \"GALLERY\" (\"title\") VALUES (?)", ["Hello"])
+                    ], reverse: [
+                        ("DELETE FROM \"GALLERY\" WHERE (\"title\" = ?)", ["Welcome"])
+                    ])
+            """#), source)
+        // The written call, as the file holds it, builds the operation of the history.
+        let written = Operations()
+            .runSQL(bound: [
+                ("INSERT INTO \"GALLERY\" (\"title\") VALUES (?)", ["Welcome"]),
+                ("INSERT INTO \"GALLERY\" (\"title\") VALUES (?)", ["Hello"])
+            ], reverse: [
+                ("DELETE FROM \"GALLERY\" WHERE (\"title\" = ?)", ["Welcome"])
+            ])
+        XCTAssertTrue(sameOperations(welcome.operationList.list, written.list))
+    }
+
     // MARK: - Optimizing
 
     // Django: OptimizeMigrationTests.test_optimizemigration_check, test_no_optimization_possible
@@ -185,6 +259,19 @@ class SquashAndOptimizeTests: XCTestCase {
         XCTAssertEqual("More than one migration matches '000' in app 'ztron'. Please be more specific.",
                        message { try quiet.optimize("ztron", "000") })
         XCTAssertEqual("Cannot find a migration matching 'zzz' from app 'ztron'.", message { try quiet.optimize("ztron", "zzz") })
+    }
+
+    // §7.3: squash and optimize throw the issue of a typed dependency, after their app check and before
+    // they look the migration up.
+    func test_squashAndOptimize_throwTheIssueOfATypedDependency() {
+        let issue = "'SELECT * FROM \"Tool\" AS \"t\"' does not name a model: a model is named by a plain Table(name), " +
+            "without a database, an alias or a clause."
+        let typed = author(history.models("ztron", tool)).depending("ztron", Table("Tool").alias("t"), on: "ztron", Table("Tool"))
+        XCTAssertEqual("MigrationError: \(issue)", message { _ = try typed.squash("ztron", through: "0002") })
+        XCTAssertEqual("MigrationError: \(issue)", message { _ = try typed.optimize("ztron", "0002") })
+        XCTAssertEqual("MigrationError: \(issue)", message { _ = try typed.optimize("ztron", "zzz") })
+        XCTAssertEqual("No installed app with label 'nope'.", message { _ = try typed.optimize("nope", "0001") })
+        XCTAssertEqual([], files.names)
     }
 
     // MARK: - Rehearsing

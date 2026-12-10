@@ -126,15 +126,56 @@ class OperationWriterTests: XCTestCase {
                     .deleteModel("M"))))
     }
 
-    func test_runSQL_refusesWhatTheVerbsCannotExpress() {
+    // C2 (§6.6): several statements and a bound reverse are written as the list form; only a script
+    // paired with bound statements is left that no public form builds.
+    func test_runSQL_refusesAScriptPairedWithBoundStatements() throws {
         let several = RunSQL(sql: .statements([SQLStatement("A"), SQLStatement("B")]))
-        XCTAssertThrowsError(try OperationWriter.source(several, indent: "")) { error in
-            XCTAssertEqual("Cannot serialize: RunSQL with 2 statements", "\(error)")
-        }
+        XCTAssertEqual(".runSQL(bound: [\n    (\"A\", []),\n    (\"B\", [])\n])",
+                       try OperationWriter.source(several, indent: ""))
         let boundReverse = RunSQL(sql: .script("A"), reverseSQL: .statements([SQLStatement("B", [1])]))
         XCTAssertThrowsError(try OperationWriter.source(boundReverse, indent: "")) { error in
-            XCTAssertEqual("Cannot serialize: RunSQL whose reverse SQL has bindings", "\(error)")
+            XCTAssertEqual("Cannot serialize: RunSQL that pairs a script with bound statements", "\(error)")
         }
+        let boundSQL = RunSQL(sql: .statements([SQLStatement("A"), SQLStatement("B")]), reverseSQL: .script("C"))
+        XCTAssertThrowsError(try OperationWriter.source(boundSQL, indent: "")) { error in
+            XCTAssertEqual("Cannot serialize: RunSQL that pairs a script with bound statements", "\(error)")
+        }
+    }
+
+    // N25 (§6.6): the list form, with every argument, without forward SQL, today's form for one
+    // statement, and a long statement wrapped.
+    func test_runSQL_writesBoundStatementsAsAList() throws {
+        let galleries = Table("GALLERY"), title = SQLite.Expression<String>("title")
+        let rating = SQLite.Expression<Double?>("rating")
+        let welcome = galleries.filter(title == "Welcome").delete()
+        let chain = Operations()
+            .runSQL(statements: galleries.filter(rating == nil).update(rating <- 0.0), galleries.insert(title <- "Welcome"),
+                    reverse: [welcome], state: Operations().deleteModel("M"), hints: ["k": "v"], elidable: true)
+            .runSQL(reverse: [welcome])
+            .runSQL(statements: galleries.insert(title <- "Welcome"), reverse: [])
+            .runSQL(bound: [
+                ("UPDATE \"GALLERY\" SET \"rating\" = ? WHERE (\"title\" IN (SELECT \"title\" FROM \"GALLERY\" WHERE " +
+                    "(\"ordinal\" > ?)) AND (\"rating\" IS NOT ?))", [1.5, 10, nil]),
+                ("UPDATE \"GALLERY\" SET \"thumb\" = ?, \"ordinal\" = ?", [Blob(bytes: [0, 255]), 3])
+            ])
+        XCTAssertEqual(#"""
+                    .runSQL(bound: [
+                        ("UPDATE \"GALLERY\" SET \"rating\" = ? WHERE (\"rating\" IS ?)", [0.0, nil]),
+                        ("INSERT INTO \"GALLERY\" (\"title\") VALUES (?)", ["Welcome"])
+                    ], reverse: [
+                        ("DELETE FROM \"GALLERY\" WHERE (\"title\" = ?)", ["Welcome"])
+                    ], state: Operations()
+                        .deleteModel("M"), hints: ["k": "v"], elidable: true)
+                    .runSQL(bound: [], reverse: [
+                        ("DELETE FROM \"GALLERY\" WHERE (\"title\" = ?)", ["Welcome"])
+                    ])
+                    .runSQL("INSERT INTO \"GALLERY\" (\"title\") VALUES (?)", ["Welcome"], reverse: "")
+                    .runSQL(bound: [
+                        ("UPDATE \"GALLERY\" SET \"rating\" = ? WHERE (\"title\" IN (SELECT \"title\" FROM \"GALLERY\" WHERE (\"ordinal\" " +
+                            "> ?)) AND (\"rating\" IS NOT ?))", [1.5, 10, nil]),
+                        ("UPDATE \"GALLERY\" SET \"thumb\" = ?, \"ordinal\" = ?", [Blob(bytes: [0, 255]), 3])
+                    ])
+            """#, try write(chain, indent: "        "))
     }
 
     func test_runSwift_writesNamedCodeByReference() throws {
@@ -200,6 +241,22 @@ class OperationWriterTests: XCTestCase {
         }
         XCTAssertThrowsError(try OperationWriter.source(Unknown(), indent: "")) { error in
             XCTAssertEqual("Cannot serialize: <Unknown unknown>", "\(error)")
+        }
+    }
+}
+
+/// A client's value type that shares its name with Foundation's `Date`.
+enum WriterCatalog {
+    struct Date: Value {
+        static let declaredDatatype = "TEXT"
+        let text: String
+
+        static func fromDatatypeValue(_ datatypeValue: String) -> Date {
+            Date(text: datatypeValue)
+        }
+
+        var datatypeValue: String {
+            text
         }
     }
 }
@@ -283,6 +340,36 @@ class MigrationWriterTests: XCTestCase {
             }
 
             """, try writer(Migration("0002_empty").initial(false), header: false).source())
+    }
+
+    // D13: a field of one of the fork's Foundation types needs Foundation in the written file.
+    func test_source_importsFoundationForAFieldOfAFoundationType() throws {
+        let migration = Migration("0002_gallery_taken")
+            .after("0001_initial")
+            .addField("Gallery", "taken", Field(Date.self).null())
+        XCTAssertEqual("""
+            import Foundation
+            import SQLite
+            import ZTronMigrations
+
+            extension ZTronSchema {
+                static let migration0002GalleryTaken = Migration("0002_gallery_taken")
+                    .after("0001_initial")
+                    .addField("Gallery", "taken", Field(Date.self).null())
+            }
+
+            """, try writer(migration, header: false).source())
+        let created = Migration("0001_initial").createModel(
+            Model("Gallery").field("thumbnail", Field(Data.self)).field("token", Field(UUID.self))
+        )
+        XCTAssertTrue(try writer(created, header: false).source().hasPrefix("import Foundation\nimport SQLite\n"))
+        let altered = Migration("0003_x").alterField("Gallery", "site", Field(URL.self).null())
+        XCTAssertTrue(try writer(altered, header: false).source().hasPrefix("import Foundation\nimport SQLite\n"))
+        // A client's type of the same name is written qualified and needs no Foundation.
+        let own = Migration("0004_y").addField("Gallery", "a", Field(WriterCatalog.Date.self))
+        let source = try writer(own, header: false).source()
+        XCTAssertTrue(source.hasPrefix("import SQLite\n"), source)
+        XCTAssertTrue(source.contains("Field(WriterCatalog.Date.self)"), source)
     }
 
     func test_source_refusesWhatCannotBeWritten() {

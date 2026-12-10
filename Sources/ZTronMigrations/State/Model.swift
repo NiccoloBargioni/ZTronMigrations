@@ -63,6 +63,8 @@ extension Model {
     /// - Returns: A copy of the model.
     public func field(_ name: String, _ field: Field) -> Model {
         with {
+            // The field's issues first: Python evaluates the field before CreateModel checks the names.
+            $0.issues += field.issues
             if $0.fields.contains(name) {
                 $0.issues.append("Found duplicate value \(name) in CreateModel fields argument.")
             }
@@ -82,7 +84,8 @@ extension Model {
 
     /// Names the table.
     ///
-    /// - Parameter name: The table name.
+    /// - Parameter name: The table name. An empty name leaves the default table, `app_model`, as an
+    ///   empty `db_table` does in Django.
     /// - Returns: A copy of the model.
     public func table(_ name: String) -> Model {
         with { $0.dbTable = name }
@@ -93,7 +96,10 @@ extension Model {
     /// - Parameter index: The index.
     /// - Returns: A copy of the model.
     public func index(_ index: Index) -> Model {
-        with { $0.indexes.append(index) }
+        with {
+            $0.issues += index.issues
+            $0.indexes.append(index)
+        }
     }
 
     /// Adds a table constraint.
@@ -101,10 +107,16 @@ extension Model {
     /// - Parameter constraint: The constraint.
     /// - Returns: A copy of the model.
     public func constraint(_ constraint: Constraint) -> Model {
-        with { $0.constraints.append(constraint) }
+        with {
+            $0.issues += constraint.issues
+            $0.constraints.append(constraint)
+        }
     }
 
     /// Adds `CONSTRAINT "name" CHECK (condition)`.
+    ///
+    /// SQL that is one bound value, which is what a Swift value such as a `String` passed here
+    /// becomes, is recorded in `issues`: a bound value is not parsed as SQL.
     ///
     /// - Parameters:
     ///   - name: The name of the constraint.
@@ -147,11 +159,7 @@ extension Model {
     /// - Parameter fields: The fields.
     /// - Returns: A copy of the model.
     public func uniqueTogether(_ fields: String...) -> Model {
-        with {
-            if !$0.uniqueTogether.contains(fields) {
-                $0.uniqueTogether.append(fields)
-            }
-        }
+        adding(fields, to: \.uniqueTogether)
     }
 
     /// Adds a set of fields that are indexed together. Django: `index_together`, kept for historical migrations.
@@ -159,9 +167,14 @@ extension Model {
     /// - Parameter fields: The fields.
     /// - Returns: A copy of the model.
     public func indexTogether(_ fields: String...) -> Model {
+        adding(fields, to: \.indexTogether)
+    }
+
+    /// Adds a set of fields to `uniqueTogether` or `indexTogether`, unless it is there already.
+    package func adding(_ fields: [String], to sets: WritableKeyPath<Model, [[String]]>) -> Model {
         with {
-            if !$0.indexTogether.contains(fields) {
-                $0.indexTogether.append(fields)
+            if !$0[keyPath: sets].contains(fields) {
+                $0[keyPath: sets].append(fields)
             }
         }
     }
@@ -261,9 +274,13 @@ extension Model {
         "\(appLabel).\(name)"
     }
 
-    /// The name of the model's table.
+    // Django: Options.contribute_to_class, which takes an empty db_table for unset
+    /// The name of the model's table: `dbTable`, or `app_model` when it is unset or empty.
     package var tableName: String {
-        dbTable ?? "\(appLabel)_\(nameLower)".lowercased()
+        if let dbTable, !dbTable.isEmpty {
+            return dbTable
+        }
+        return "\(appLabel)_\(nameLower)".lowercased()
     }
 
     // Django: django.db.migrations.state.ModelState.get_field

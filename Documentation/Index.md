@@ -100,10 +100,18 @@ enum ZTronSchema {
 try ZTronSchema.migrator.migrate(db)
 ```
 
+The same declarations also take the fork's own values, a `Table` for a model and a column
+expression for a field, and each typed call lowers, when it is called, to the String call with
+their names: `Model(Table("TOOL"))` is `Model("TOOL").table("TOOL")`, and with
+`SQLite.Expression<Double?>("rating")` the call `.addField(Table("GALLERY"), rating)` is
+`.addField("GALLERY", "rating", Field(Double.self).null())`. The sections below show the typed
+form next to each String one.
+
 Declarations never throw and never trap, so they can be `static let` constants. Every mistake
 (a duplicate field, a dependency on a migration that does not exist, an unnamed index) is
 reported as a `MigrationError` by the first verb that runs, or by `try migrator.validate()` in a
-unit test.
+unit test. A typed call that cannot read a value (a `Table` with an alias, a column of another
+table, a column whose type disagrees with its field) is reported the same way, by the first verb.
 
 `Expression` is written `SQLite.Expression` throughout, because Foundation exports a type of
 the same name.
@@ -163,7 +171,35 @@ Field(String.self).references("Tool", "name").onUpdate(.cascade).deferrable(nil)
 Field.generated(name.uppercaseString, as: .text(), stored: true)
 ```
 
-A model reference is `"app.Model"`, a bare model name of the same app, or `"self"`.
+A model reference is `"app.Model"`, a bare model name of the same app, or `"self"`. The typed
+forms take a plain `Table` instead, whose name is the model's name up to case: `Table("TOOL")`
+is `"TOOL"`, `app: "ztron"` makes it `"ztron.TOOL"`, and `Table("self")` is `"self"`.
+
+Where a field names a model or a column, or computes a value, it also takes the fork's values,
+and lowers to the String form:
+
+| Typed form | Lowers to |
+|---|---|
+| `.foreignKey(tool)`, `.oneToOne(tool)`, `.references(tool)` | `.foreignKey("TOOL")`, `.oneToOne("TOOL")`, `.references("TOOL")` |
+| `.foreignKey(tool, name, app: "ztron")`, and the same for the other two | `.foreignKey("ztron.TOOL", "name")`; the column is bare or `tool[name]` |
+| `.generated(name.uppercaseString, stored: true)` | `.generated(name.uppercaseString, as: Field(String.self), stored: true)`; an optional expression adds `.null()` |
+| `.column(pos)` | `.column("POS")` |
+| `.collate(.nocase)` | `.collate("NOCASE")`; `.custom(name)` is `name` |
+| `.default("Defaults.now", Defaults.now)` | a backfill computed by a closure that returns any value type, stored as its `datatypeValue` |
+
+```swift
+Field.foreignKey(tool, name, app: "ztron").onDelete(.cascade)   // .foreignKey("ztron.TOOL", "name").onDelete(.cascade)
+Field.generated(name.uppercaseString, stored: true)             // declared as the expression's type
+Field(Date.self).default("Defaults.now", Defaults.now)          // static let now: @Sendable () -> Date
+```
+
+`generated(_:stored:)` is the typed form of a generated column: its declared type is the
+expression's. `generated(_:as:stored:)` stays for Django's declared types (`as: .char(30)`) and
+does not compare its expression's type with `as:`. A typed field checks what the String form
+cannot: a column whose type disagrees with the declared type (`Field(String.self).column(pos)`
+for an `SQLite.Expression<Int>`), and a referenced column whose type disagrees with the field's. `column(_:)` takes a bare column
+only, because a field does not know its table. A generated migration that declares a field of
+`Data`, `Date`, `UUID` or `URL` imports Foundation.
 
 ### Models
 
@@ -183,6 +219,52 @@ lower case unless `table(_:)` names it.
 | `.unmanaged()` | tracked in state, never created or altered |
 | `.swappable(_:)`, `.inheriting(_:)`, `.comment(_:)`, `.option(_:_:)` | Django's `swappable`, `bases`, table comment and options without a schema effect |
 
+An empty name given to `table(_:)` leaves the default table, as an empty `db_table` does in
+Django.
+
+The typed forms name the model by its table and each field by its column. They need
+`import SQLite`, whose `Table`, `View` and `Binding` clash with SwiftUI's, so keep them in files
+of their own, as [SwiftUI](#swiftui) advises:
+
+```swift
+let gallery = Table("GALLERY"), tool = Table("TOOL"), visualMedia = Table("VISUAL_MEDIA")
+let name = SQLite.Expression<String>("name"), toolName = SQLite.Expression<String>("tool")
+let tab = SQLite.Expression<String>("tab"), rating = SQLite.Expression<Double?>("rating")
+
+Model(gallery)                                   // Model("GALLERY").table("GALLERY")
+    .field(name)                                 // .field("name", Field(String.self))
+    .field(toolName)
+    .field(tab)
+    .field(rating, .float().null())              // .field("rating", .float().null())
+    .primaryKey(name, toolName, tab)             // .primaryKey("name", "tool", "tab")
+    .foreignKey("gallery_tool_fk", [toolName, tab], references: tool, [name, tab], onDelete: .cascade)
+Model("VisualMedia").table(visualMedia)          // Model("VisualMedia").table("VISUAL_MEDIA")
+```
+
+| Typed form | Lowers to |
+|---|---|
+| `Model(gallery)` | `Model("GALLERY").table("GALLERY")` |
+| `.table(visualMedia)` | `.table("VISUAL_MEDIA")` |
+| `.field(name)`, `.field(rating)` | `.field("name", Field(String.self))`, `.field("rating", Field(Double.self).null())` |
+| `.field(name, .char(30))` | `.field("name", .char(30))`, once the column and the field agree |
+| `.primaryKey(_:_:)`, `.unique(_:_:_:)`, `.uniqueTogether(_:_:)`, `.indexTogether(_:_:)` | the same with the columns' names |
+| `.foreignKey(_:_:references:app:_:onUpdate:onDelete:deferrable:)` | the same with `"TOOL"`, or `"app.TOOL"` with `app:`, and the columns' names |
+| `.orderWithRespectTo(parent)`, `.inheriting(base, app: "core")` | `.orderWithRespectTo("parent")`, `.inheriting("core.BASE")` |
+
+A field named by its column alone is `Field(V.self)`, with `.null()` for `SQLite.Expression<V?>`.
+With a `Field`, the column must agree with it: in type, in `NULL`, and in the column it names.
+A column is bare or qualified by the model's own table (`gallery[name]`).
+
+A typed `Model` is the model whose name is its table's. Model names compare without case, so
+`Model("Gallery").table("GALLERY")` can become `Model(gallery)`, and `makeMigrations` sees no
+change. A model named otherwise, `Model("VisualMedia").table("VISUAL_MEDIA")`, keeps its String
+name and takes `.table(visualMedia)`: `Model(visualMedia)` is a model named `VISUAL_MEDIA`, which
+`makeMigrations` takes for a new model on the table that `VisualMedia` still holds, and its
+rehearsal refuses. Values compare by their spelling, so a field declared `.float().null()`
+keeps that spelling: `.field(rating)` would be `Field(Double.self).null()`, which
+`makeMigrations` writes as an `alterField`. The column-only form is for new fields. A `Table` is
+not compared with the table of the model it names.
+
 ### Indexes and Constraints
 
 ```swift
@@ -198,7 +280,23 @@ Constraint.foreignKey("gallery_tool_fk", ["tool", "tab"], references: "Tool", ["
 ```
 
 Conditions and expressions are written with the SQLite.swift DSL and stored as a template plus
-bindings. A value never reaches SQL text by interpolation.
+bindings. A value never reaches SQL text by interpolation. A `String` passed as a condition or an
+expression is therefore a bound value, not SQL: `.check("c", "position >= 0")` would be
+`CHECK ('position >= 0')`, which fails every insert, so a check, condition or expression that is
+one bound value is refused by the first verb.
+
+The typed forms take columns where the String forms take field names:
+
+```swift
+Index("gallery_tool_tab_idx", on: toolName, tab)                        // on: "tool", "tab"
+Constraint.unique("gallery_name_uniq", name, where: position >= 0)     // ["name"], where: position >= 0
+Constraint.foreignKey("gallery_tool_fk", [toolName, tab], references: tool, [tool[name], tab],
+                      onUpdate: .cascade, onDelete: .cascade)          // references: "TOOL", ["name", "tab"]
+```
+
+An index or a constraint does not know its model's table, so its columns are bare; the
+referenced columns of a foreign key are bare or qualified by the referenced table. A descending
+index field keeps the String form, `"-position"`.
 
 
 ## Writing Migrations
@@ -225,32 +323,32 @@ Dependencies are always stated by the client; nothing is inferred from the opera
 Every operation of Django's (but `AlterModelManagers`) is a verb. The verbs are extensions of
 `OperationChain`, so they chain on a `Migration` and on a bare `Operations` list alike.
 
-| Verb | Django operation |
-|---|---|
-| `.createModel(_:)` | `CreateModel` |
-| `.deleteModel(_:)` | `DeleteModel` |
-| `.renameModel(_:to:)` | `RenameModel` |
-| `.alterModelTable(_:to:)` | `AlterModelTable` |
-| `.alterModelTableComment(_:to:)` | `AlterModelTableComment` |
-| `.alterUniqueTogether(_:_:)` | `AlterUniqueTogether` |
-| `.alterIndexTogether(_:_:)` | `AlterIndexTogether` |
-| `.alterOrderWithRespectTo(_:_:)` | `AlterOrderWithRespectTo` |
-| `.alterModelOptions(_:_:)` | `AlterModelOptions` |
-| `.addField(_:_:_:preserveDefault:)` | `AddField` |
-| `.removeField(_:_:)` | `RemoveField` |
-| `.alterField(_:_:_:preserveDefault:)` | `AlterField` |
-| `.renameField(_:_:to:)` | `RenameField` |
-| `.addIndex(_:_:)` | `AddIndex` |
-| `.removeIndex(_:_:)` | `RemoveIndex` |
-| `.renameIndex(_:_:to:)`, `.renameIndex(_:fields:to:)` | `RenameIndex` with `old_name` or `old_fields` |
-| `.addConstraint(_:_:)` | `AddConstraint` |
-| `.removeConstraint(_:_:)` | `RemoveConstraint` |
-| `.alterConstraint(_:_:_:)` | `AlterConstraint` |
-| `.separate(database:state:)` | `SeparateDatabaseAndState` |
-| `.runSQL(_:reverse:state:hints:elidable:)`, `.runSQL(_:_:reverse:state:hints:elidable:)` | `RunSQL` |
-| `.runSwift(_:reverse:atomic:hints:elidable:)` | `RunPython` |
-| `.createTrigger(_:on:_:dependsOn:)`, `.deleteTrigger(_:)` | none |
-| `.createView(_:_:dependsOn:)`, `.deleteView(_:)` | none |
+| Verb | Typed form | Django operation |
+|---|---|---|
+| `.createModel(_:)` | takes a `Model`, typed or not | `CreateModel` |
+| `.deleteModel(_:)` | `.deleteModel(gallery)` | `DeleteModel` |
+| `.renameModel(_:to:)` | `.renameModel(gallery, to: picture)` | `RenameModel` |
+| `.alterModelTable(_:to:)` | `.alterModelTable("VisualMedia", to: visualMedia)` | `AlterModelTable` |
+| `.alterModelTableComment(_:to:)` | `.alterModelTableComment(gallery, to: "Photos")` | `AlterModelTableComment` |
+| `.alterUniqueTogether(_:_:)` | `.alterUniqueTogether(gallery, [[name, tab]])` | `AlterUniqueTogether` |
+| `.alterIndexTogether(_:_:)` | `.alterIndexTogether(gallery, [[toolName, tab]])` | `AlterIndexTogether` |
+| `.alterOrderWithRespectTo(_:_:)` | `.alterOrderWithRespectTo(gallery, parent)`, or `nil` | `AlterOrderWithRespectTo` |
+| `.alterModelOptions(_:_:)` | `.alterModelOptions(gallery, ["verbose_name": "photo"])` | `AlterModelOptions` |
+| `.addField(_:_:_:preserveDefault:)` | `.addField(gallery, rating)`, `.addField(gallery, position, .integer().default(0))` | `AddField` |
+| `.removeField(_:_:)` | `.removeField(gallery, rating)` | `RemoveField` |
+| `.alterField(_:_:_:preserveDefault:)` | `.alterField(gallery, position, .integer().default(0))` | `AlterField` |
+| `.renameField(_:_:to:)` | `.renameField(gallery, position, to: ordinal)` | `RenameField` |
+| `.addIndex(_:_:)` | `.addIndex(gallery, index)` | `AddIndex` |
+| `.removeIndex(_:_:)` | `.removeIndex(gallery, "gallery_tool_idx")` | `RemoveIndex` |
+| `.renameIndex(_:_:to:)`, `.renameIndex(_:fields:to:)` | `.renameIndex(gallery, "old", to: "new")`, `.renameIndex(gallery, fields: [toolName, tab], to: "new")` | `RenameIndex` with `old_name` or `old_fields` |
+| `.addConstraint(_:_:)` | `.addConstraint(gallery, constraint)` | `AddConstraint` |
+| `.removeConstraint(_:_:)` | `.removeConstraint(gallery, "gallery_name_uniq")` | `RemoveConstraint` |
+| `.alterConstraint(_:_:_:)` | `.alterConstraint(gallery, "gallery_name_uniq", constraint)` | `AlterConstraint` |
+| `.separate(database:state:)` | | `SeparateDatabaseAndState` |
+| `.runSQL(_:reverse:state:hints:elidable:)`, `.runSQL(_:_:reverse:state:hints:elidable:)`, `.runSQL(bound:reverse:state:hints:elidable:)` | `.runSQL(statements:reverse:state:hints:elidable:)` | `RunSQL` |
+| `.runSwift(_:reverse:atomic:hints:elidable:)` | | `RunPython` |
+| `.createTrigger(_:on:_:dependsOn:)`, `.deleteTrigger(_:)` | `.createTrigger(_:on:app:_:_:when:dependsOn:body:)` on a `Table`, `.createTrigger(_:on:insteadOf:when:dependsOn:body:)` on a `View` | none |
+| `.createView(_:_:dependsOn:)`, `.deleteView(_:)` | `.createView(_:as:dependsOn:)`, `.deleteView(_:)` with a `View` | none |
 
 ```swift
 Migration("0003_gallery_cleanup")
@@ -259,6 +357,32 @@ Migration("0003_gallery_cleanup")
     .addIndex("Gallery", Index("gallery_tool_ordinal_idx", on: "tool", "ordinal"))
     .removeField("Gallery", "rating")
 ```
+
+The typed verbs name the model by its table and a field by its column, and append the
+operations of their String twins:
+
+```swift
+// 0003_gallery_cleanup.swift
+private let gallery = Table("GALLERY")
+private let toolName = SQLite.Expression<String>("tool")
+private let position = SQLite.Expression<Int>("position"), ordinal = SQLite.Expression<Int>("ordinal")
+private let rating = SQLite.Expression<Double?>("rating")
+
+Migration("0003_gallery_cleanup")
+    .after("0002_gallery_rating")
+    .renameField(gallery, position, to: ordinal)              // .renameField("GALLERY", "position", to: "ordinal")
+    .addIndex(gallery, Index("gallery_tool_ordinal_idx", on: toolName, ordinal))
+    .removeField(gallery, rating)                             // .removeField("GALLERY", "rating")
+```
+
+The values a migration uses are literals of its own file, declared `private`, never the
+constants of the current schema: a migration is history, and the current schema moves on. A
+model's table follows its name, so the typed `renameModel` appends two operations:
+`.renameModel(gallery, to: picture)` is `.renameModel("GALLERY", to: "PICTURE")` followed by
+`.alterModelTable("PICTURE", to: "PICTURE")`. A model whose name is not its table's moves its
+table with `.alterModelTable("VisualMedia", to: visualMedia)`. `.addField(gallery, rating)` adds
+`Field(Double.self).null()`, and `.addField(gallery, position)` a `NOT NULL` column without a
+default, which a table with rows cannot take: give it a `Field` with `.default(_:)`.
 
 On SQLite an operation becomes a direct statement where SQLite has one (`ADD COLUMN`,
 `DROP COLUMN`, `RENAME COLUMN`, `CREATE INDEX`) and a table remake otherwise, by Django's rules.
@@ -284,6 +408,27 @@ A `runSQL` script is split into statements, comments are stripped, and each stat
 executed separately. `reverse: ""` is Django's `RunSQL.noop`; without `reverse` the operation
 cannot be unapplied.
 
+`runSQL(statements:)` takes the fork's statements, inserts, updates, deletes and selects, and
+keeps their values bound:
+
+```swift
+// 0004_backfill.swift
+private let gallery = Table("GALLERY")
+private let name = SQLite.Expression<String>("name"), ordinal = SQLite.Expression<Int>("ordinal")
+
+Migration("0004_backfill")
+    .after("0003_gallery_cleanup")
+    .runSQL(statements: gallery.filter(name == "intro").update(ordinal <- 5), reverse: [])
+```
+
+That is `.runSQL("UPDATE \"GALLERY\" SET \"ordinal\" = ? WHERE (\"name\" = ?)", [5, "intro"],
+reverse: "")`: `reverse: []` undoes nothing, and without `reverse` the operation cannot be
+unapplied. A statement whose `?` and values differ in number, or with a value SQLite cannot
+bind, is reported by the first verb. Several statements with values are written to a file as
+`.runSQL(bound: [("UPDATE ...", [5, "intro"]), ...])`, the list of statements and values that
+`squash`, `optimize` and `updating()` write. DDL from the fork's builders is a `String`, which
+the String `runSQL` takes.
+
 Swift code receives a `MigrationContext`: the connection, and the tables and columns as they
 are at that point of the history, which is the purpose of Django's `apps.get_model`.
 
@@ -296,6 +441,24 @@ enum Backfill {
     }
 }
 ```
+
+The typed accessors name the model by a `Table` and the field by its column, as they are at
+that point of the history, and `execute(_:)` runs a fork statement:
+
+```swift
+enum TypedBackfill {
+    static let ordinals: @Sendable (MigrationContext) throws -> Void = { context in
+        let gallery = try context.table(Table("GALLERY"))
+        let ordinal = try context.column(Table("GALLERY"), SQLite.Expression<Int>("ordinal"))
+        try context.execute(gallery.filter(ordinal < 0).update(ordinal <- 0))
+    }
+}
+```
+
+They throw as the String accessors do. `execute(_:)` goes through the schema editor, which
+throws `MigrationError.binding` for a value SQLite cannot bind and for values that do not match
+the statement's placeholders in number, where running the statement on `connection` would trap,
+or bind a missing value as `NULL`.
 
 `MigrationCode` pairs the closure with the Swift expression that names it, so that the writer
 can write the migration to a file. `.runSwift { context in ... }` takes an anonymous closure,
@@ -311,21 +474,49 @@ which runs just the same but cannot be written to a file.
 
 ### Triggers and Views
 
-The statement comes from the fork's builders (`Table.createTrigger`, `View.create`), which
-return a `String`:
+The typed calls take the arguments of the fork's builders (`Table.createTrigger`,
+`View.create`), call the builder, and keep the statement it returns:
 
 ```swift
-let galleries = Table("GALLERY")
-let forbidEmptyNameSQL = galleries.createTrigger("forbid_empty_name", .before, .insert, when: NEW[name] == "") {
-    raise(.abort, "a gallery needs a name")
-}
-let gallerySummarySQL = View("gallery_summary").create(galleries.select(name, ordinal))
+// 0005_extras.swift
+private let galleries = Table("GALLERY")
+private let name = SQLite.Expression<String>("name"), ordinal = SQLite.Expression<Int>("ordinal")
+
+Migration("0005_extras")
+    .after("0004_backfill")
+    .createTrigger("forbid_empty_name", on: galleries, .before, .insert, when: NEW[name] == "") {
+        raise(.abort, "a gallery needs a name")
+    }
+    .createView(View("gallery_summary"), as: galleries.select(name, ordinal), dependsOn: [galleries])
+```
+
+The `Table` names the model the trigger is on, as it names a model elsewhere; `app:` names a
+model of another app. A trigger without a condition leaves out `when:`. A trigger on a view
+takes `on: View("gallery_summary"), insteadOf: .insert`, and
+`.deleteView(View("gallery_summary"))` drops a view.
+
+The String calls take the statement itself, for SQL written by hand:
+
+```swift
+let forbidEmptyNameSQL = """
+    CREATE TRIGGER "forbid_empty_name" BEFORE INSERT ON "GALLERY" WHEN ("NEW"."name" = '')
+    BEGIN SELECT RAISE(ABORT, 'a gallery needs a name'); END
+    """
+let gallerySummarySQL = "CREATE VIEW \"gallery_summary\" AS SELECT \"name\", \"ordinal\" FROM \"GALLERY\""
 
 Migration("0005_extras")
     .after("0004_backfill")
     .createTrigger("forbid_empty_name", on: "Gallery", forbidEmptyNameSQL)
     .createView("gallery_summary", gallerySummarySQL, dependsOn: ["Gallery"])
 ```
+
+The typed calls are the checked spelling for SQL the fork builds. They read the table, the
+columns and the fragments before the builder runs, and record what it cannot render as an issue
+that the first verb reports: a table with an alias, an `UPDATE OF` column of another table, an
+empty body, a condition whose `?` and values differ in number. SQL built with the same builders
+in the app's own code and passed as a `String` is rendered before the package sees it: the
+builder traps on a fragment with too few values, and renders the other mistakes without a word.
+Keep the String calls for SQL written by hand.
 
 `dependsOn` is a declaration used to order generated operations. Nothing is parsed out of
 trigger bodies or view queries.
@@ -342,9 +533,9 @@ commands.
 |---|---|
 | `.app(_:_:)` | registers an app and its migrations; repeat it to add more |
 | `.models(_:_:)` | the app's current schema, for [authoring](#authoring-migrations) |
-| `.trigger(_:_:on:_:dependsOn:)`, `.view(_:_:_:dependsOn:)` | the app's current triggers and views |
+| `.trigger(_:_:on:_:dependsOn:)`, `.view(_:_:_:dependsOn:)` | the app's current triggers and views; typed, `.trigger(_:_:on:app:_:_:when:dependsOn:body:)` on a `Table`, `.trigger(_:_:on:insteadOf:when:dependsOn:body:)` on a `View`, and `.view(_:_:_:dependsOn:)` with a `View` and a query, as in [Triggers and Views](#triggers-and-views) |
 | `.unmigrated(_:_:)` | an app without migrations, created by `syncingUnmigrated()` |
-| `.historyTable(_:)` | the table of applied migrations; `ztron_migrations` by default, and `django_migrations` to share a file with Django |
+| `.historyTable(_:)` | the table of applied migrations, by name or by a plain `Table`; `ztron_migrations` by default, and `django_migrations` to share a file with Django |
 | `.databaseAlias(_:)`, `.router(_:)`, `.swappable(_:_:)` | see [Several Databases](#several-databases) |
 | `.foreignKeyCheck(_:)` | `.full` (default, as Django) or `.affectedTables` |
 | `.observer(_:)`, `.output(_:verbosity:)` | see [Observing and Printing](#observing-and-printing) |
@@ -406,14 +597,19 @@ try migrator.output(ConsoleOutput(), verbosity: 1).migrate(db)
 ### Several Databases
 
 `databaseAlias(_:)` names the database being migrated and `router(_:)` adds a `MigrationRouter`,
-Django's `allow_migrate`. `swappable(_:_:)` states which model fills a swappable slot.
+Django's `allow_migrate`. `swappable(_:_:)` states which model fills a swappable slot, as
+`"app.Model"`; an empty model swaps no model out, as an empty setting does in Django.
+`swappable("AUTH_USER_MODEL", Table("Person"), app: "people")` names the model by its table, and
+`validate()` reports a model that the app neither declares nor creates in its migrations.
 
 ### Errors
 
 Everything thrown by the package is a `MigrationError`, with Django's message where Django has
 one: `.nodeNotFound`, `.circularDependency`, `.inconsistentHistory`, `.ambiguity`,
 `.irreversible`, `.badMigration`, `.command`, and others. Errors of SQLite itself pass through
-as `SQLite.Result`.
+as `SQLite.Result`. `.badMigration` also carries what a typed declaration could not read, thrown
+by the first verb that runs: a `Table` that is not plain names no model, and a column of another
+table names no field.
 
 
 ## SwiftUI
@@ -470,7 +666,8 @@ extension Storage: MigrationDatabase {
 
 SwiftUI and SQLite.swift both export types called `View`, `Table` and `Binding`. A file that
 builds views needs `ZTronMigrationsUI` and `ZTronMigrations` only, so the clash does not arise
-there; keep the schema declarations, which import `SQLite`, in files of their own.
+there; keep the schema declarations, which import `SQLite`, in files of their own. The typed
+forms name `Table` and `View` in those files, never in a file that imports SwiftUI.
 
 
 ## Authoring Migrations
@@ -534,7 +731,8 @@ extension ZTronSchema {
 The app then registers `Migrator().app("ztron", ZTronSchema.migrations)`. When `Gallery` gains a
 `rating`, the next `makeMigrations()` writes `0002_gallery_rating.swift` with
 `.after("0001_initial")` and `.addField("gallery", "rating", Field(Double.self).null())`, and
-adds it to the list.
+adds it to the list. Migrations are always written with the String calls, whichever form the
+declarations use: a typed declaration builds the values its String twin builds.
 
 ### Declaring Dependencies
 
@@ -553,6 +751,20 @@ Without any of them, operations keep the autodetector's own order, which is enou
 common single-app change; the order of a generated column and the columns it uses is always
 worked out from its SQL. Whatever is produced is rehearsed on an in-memory database before
 anything is written, and refused if it does not apply.
+
+The typed forms name the models by their tables and the field by its column:
+
+```swift
+author
+    .depending("ztron", Table("GALLERY"), on: "ztron", Table("TOOL"))
+    .depending("ztron", Table("Label"), field: SQLite.Expression<String>("image"), on: "ztron", Table("VisualMedia"))
+```
+
+They state the same dependencies as the String chain above, and also check them: both models
+must be declared on the migrator, and the field on its model, or the first verb of the author
+reports the one that is not. A String key is used as given, so the String chain may name a
+model that is not declared yet. The typed chain needs `import SQLite`: keep it, with the schema
+declarations, out of files that import SwiftUI.
 
 ### Making Migrations
 
@@ -690,8 +902,15 @@ Declaring and loading
   - A model without a primary key gets `"id" integer PRIMARY KEY AUTOINCREMENT`; there is no
     `DEFAULT_AUTO_FIELD` setting, because a different key is simply declared.
   - `validate()` also rejects what Django leaves to the database or to Python: a SQL fragment
-    whose `?` do not match its bindings, a foreign key constraint whose column lists differ in
-    length, and field names that collide after an optimizer merge.
+    whose `?` do not match its bindings, a check, condition or expression that is one bound
+    value (a Swift value passed where SQL is expected), a foreign key constraint whose column
+    lists differ in length, field names that collide after an optimizer merge, a declared
+    trigger or view that `createTrigger` or `createView` would refuse, and a trigger, declared or
+    created by a migration, on a name that is no model or view of its app.
+  - `validate()`, and so every verb of the migrator, resolves the lazy references of the state
+    the whole history builds: a relation to a model that no migration creates is reported before
+    the database is touched. Django finds it while it applies the migration that declares the
+    reference, after the migrations before it have been applied.
   - The history table is `ztron_migrations` by default, and the minimum SQLite is 3.35.0.
 
 Applying
@@ -732,6 +951,10 @@ Optimizing
     primary key and inside foreign key constraints, and in the model's own foreign keys to that
     field, and one that absorbs an `alterField` to another column renames that column in the
     model's SQL, so the merged state equals the unmerged one.
+  - A `createModel` that absorbs a `renameModel` points the model's own foreign keys and foreign
+    key constraints that name the old name, bare or app-qualified, at the new name, as the
+    state's rename does; `"self"` stays. Django renames the model alone, which leaves such a
+    reference naming a model the merged operation no longer creates.
   - An operation that carries a composite primary key counts as referring to the key's fields.
   - A `renameField` or `renameModel` is not moved past an operation that names what is renamed,
     under its old or its new name: a generated column that uses the field, a foreign key or

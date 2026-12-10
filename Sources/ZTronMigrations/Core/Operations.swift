@@ -43,4 +43,20 @@ extension OperationChain {
     package func appending(_ operation: any MigrationOperation) -> Self {
         with(Operations(operations.list + [operation]))
     }
+
+    /// How a typed verb ends: with `operations` when nothing was recorded, and otherwise with one
+    /// `InvalidDeclaration` that carries the first issue, in place of all of them.
+    ///
+    /// - Parameters:
+    ///   - operations: The operations the verb builds. Not evaluated when there is an issue, so a fork
+    ///     builder inside does not run.
+    ///   - issues: What the verb recorded while it read its arguments.
+    /// - Returns: A copy with the operations, or the `InvalidDeclaration`, at the end.
+    package func appending(_ operations: @autoclosure () -> [any MigrationOperation],
+                           unless issues: [String]) -> Self {
+        if let issue = issues.first {
+            return appending(InvalidDeclaration(issue))
+        }
+        return with(Operations(self.operations.list + operations()))
+    }
 }

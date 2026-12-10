@@ -194,6 +194,7 @@ class SQLVerbTests: MigrationTestCase {
     func test_sql_showsAReplacedMigrationToo() throws {
         let squashed = Migration("0001_squashed_0002_second")
             .replacing("0001_initial", "0002_second")
+            .createModel(Library.author)
             .createModel(Library.book.field("title", .char(100)))
         let text = try Library.migrator.app("migrations", squashed).sql(db, "migrations", "0001_initial")
         XCTAssertTrue(text.contains("-- Create model Author"))

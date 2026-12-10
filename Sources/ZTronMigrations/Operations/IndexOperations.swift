@@ -23,6 +23,9 @@ extension Index {
     // Django: django.db.models.indexes.Index.__init__, the checks that apply to SQLite
     /// The checks Django performs when an index is constructed.
     func validate() throws {
+        if let issue = issues.first {
+            throw MigrationError.badMigration(issue)
+        }
         if condition != nil, name.isEmpty {
             throw MigrationError.badMigration("An index must be named to use condition.")
         }

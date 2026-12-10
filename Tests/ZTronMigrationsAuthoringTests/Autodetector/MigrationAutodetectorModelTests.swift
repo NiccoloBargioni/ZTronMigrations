@@ -3,6 +3,11 @@ import SQLite
 @testable import ZTronMigrations
 @testable import ZTronMigrationsAuthoring
 
+private let gallery = Table("GALLERY"), toolTable = Table("TOOL"), visualMedia = Table("VISUAL_MEDIA")
+private let nameColumn = SQLite.Expression<String>("name"), title = SQLite.Expression<String>("title")
+private let toolName = SQLite.Expression<String>("tool"), tab = SQLite.Expression<String>("tab")
+private let position = SQLite.Expression<Int>("position"), parent = SQLite.Expression<String?>("parent")
+
 // Ports the model tests of django/tests/migrations/test_autodetector.py (AutodetectorTests), under
 // the names in the comments.
 
@@ -375,5 +380,65 @@ class MigrationAutodetectorModelTests: AutodetectorTestCase {
         let aardvark: CreateModel = try operation(changes, "testapp", 0, 1)
         XCTAssertEqual(aardvark.model.name, "Aardvark")
         XCTAssertEqual(aardvark.model.fields.names, ["id"])
+    }
+
+    // MARK: - D14: a typed current schema against a String history
+
+    private let tool = Model("Tool").field("name", Field(String.self).primaryKey()).table("TOOL").with { $0.appLabel = "ztron" }
+
+    private func assertNoChanges(_ before: Model, _ after: Model, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertEqual([], after.issues, file: file, line: line)
+        let changes = try getChanges([tool, before.with { $0.appLabel = "ztron" }], [tool, after.with { $0.appLabel = "ztron" }])
+        XCTAssertTrue(changes.pairs.isEmpty, repr(changes), file: file, line: line)
+    }
+
+    // §4.1: a model whose name is its table's up to case takes Model(table); any other keeps its name.
+    func test_typedModel_namedByItsTable_hasNoChanges() throws {
+        try assertNoChanges(Model("Gallery").table("GALLERY").field("name", Field(String.self)),
+                            Model(gallery).field(nameColumn))
+        try assertNoChanges(Model("VisualMedia").table("VISUAL_MEDIA").field("title", .char(30)),
+                            Model("VisualMedia").table(visualMedia).field(title, .char(30)))
+        // The check sees a difference: without its table the String model is another table.
+        let untabled = Model("Gallery").field("name", Field(String.self)).with { $0.appLabel = "ztron" }
+        let typed = Model(gallery).field(nameColumn).with { $0.appLabel = "ztron" }
+        XCTAssertFalse(try getChanges([tool, untabled], [tool, typed]).pairs.isEmpty)
+    }
+
+    // §9.4, question 4: typed indexes and constraints inside a model.
+    func test_typedIndexesAndConstraints_haveNoChanges() throws {
+        let string = Model("Gallery").table("GALLERY")
+            .field("title", Field(String.self)).field("tool", Field(String.self)).field("tab", Field(String.self))
+            .field("position", Field(Int.self))
+            .index(Index("gallery_tool_tab_idx", on: "tool", "tab"))
+            .constraint(.unique("gallery_title_uniq", ["title"], where: position >= 0))
+            .constraint(.foreignKey("gallery_tool_fk", ["tool"], references: "TOOL", ["name"]))
+        let typed = Model(gallery).field(title).field(toolName).field(tab).field(position)
+            .index(Index("gallery_tool_tab_idx", on: toolName, tab))
+            .constraint(.unique("gallery_title_uniq", title, where: position >= 0))
+            .constraint(.foreignKey("gallery_tool_fk", [toolName], references: toolTable, [toolTable[nameColumn]]))
+        try assertNoChanges(string, typed)
+    }
+
+    // §9.4, question 4: a model's typed keys, sets and foreign key.
+    func test_typedKeysSetsAndForeignKey_haveNoChanges() throws {
+        let string = Model("Gallery").table("GALLERY")
+            .field("name", Field(String.self)).field("tool", Field(String.self)).field("tab", Field(String.self))
+            .field("parent", Field.foreignKey("GALLERY").null())
+            .primaryKey("name", "tool")
+            .unique("gallery_name_tab_uniq", "name", "tab")
+            .foreignKey("gallery_tool_fk", ["tool"], references: "TOOL", ["name"], onDelete: .cascade)
+            .uniqueTogether("tool", "tab")
+            .indexTogether("name", "tab")
+            .orderWithRespectTo("parent")
+        let typed = Model(gallery)
+            .field(nameColumn).field(toolName).field(tab)
+            .field(parent, .foreignKey(gallery).null())
+            .primaryKey(nameColumn, toolName)
+            .unique("gallery_name_tab_uniq", nameColumn, tab)
+            .foreignKey("gallery_tool_fk", [toolName], references: toolTable, [nameColumn], onDelete: .cascade)
+            .uniqueTogether(toolName, gallery[tab])
+            .indexTogether(nameColumn, tab)
+            .orderWithRespectTo(parent)
+        try assertNoChanges(string, typed)
     }
 }

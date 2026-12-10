@@ -59,6 +59,138 @@ class MigrationAuthorTests: XCTestCase {
         XCTAssertEqual(1, author.providers.count)
     }
 
+    /// The models the typed dependencies name, declared in two apps.
+    private let declared = Migrator()
+        .models("ztron", Model("Gallery"), Model("Tool"), Model("Label").field("image", .text()), Model("VisualMedia"))
+        .models("guides", Model("Guide"))
+    private let image = SQLite.Expression<String>("image")
+
+    /// Asserts that an expression throws `MigrationError.badMigration` with `message`.
+    private func assertThrows<T>(_ message: String, _ expression: @autoclosure () throws -> T,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try expression(), file: file, line: line) { error in
+            XCTAssertEqual(message, "\(error)", file: file, line: line)
+            guard case .badMigration? = error as? MigrationError else {
+                return XCTFail("expected badMigration, got \(error)", file: file, line: line)
+            }
+        }
+    }
+
+    // §7.2, D1: the typed dependencies declare what their String twins declare.
+    func test_dependencies_typedFormsLowerToTheStringForms() {
+        let typed = declared.authoring()
+            .depending("ztron", Table("GALLERY"), on: "ztron", Table("Tool"))
+            .depending("ztron", Table("Label"), field: image, on: "ztron", Table("VisualMedia"))
+            .depending("ztron", Table("Label"), field: SQLite.Expression<String?>("image"), on: "ztron", Table("VisualMedia"))
+            .depending("ztron", Table("Label"), field: Table("Label")[image], on: "ztron", Table("VisualMedia"))
+            .depending("guides", Table("Guide"), on: "ztron", Table("Tool"))
+        let string = declared.authoring()
+            .depending("ztron", "GALLERY", on: "ztron", "Tool")
+            .depending("ztron", "Label", field: "image", on: "ztron", "VisualMedia")
+            .depending("ztron", "Label", field: "image", on: "ztron", "VisualMedia")
+            .depending("ztron", "Label", field: "image", on: "ztron", "VisualMedia")
+            .depending("guides", "Guide", on: "ztron", "Tool")
+        XCTAssertEqual(string.declarations, typed.declarations)
+        XCTAssertEqual(5, typed.declarations.count)
+        XCTAssertEqual([], typed.migrator.issues)
+    }
+
+    // §7.2: what a typed dependency cannot read is recorded on the author's migrator, and nothing is declared.
+    func test_dependencies_typedFormsReportWhatTheyCannotRead() {
+        func notPlain(_ sql: String) -> String {
+            "\(pythonRepr(sql)) does not name a model: a model is named by a plain Table(name), without a database, an " +
+                "alias or a clause."
+        }
+        func notAField(_ sql: String) -> String {
+            "\(pythonRepr(sql)) does not name a field of model Label: a field is named by its column, " +
+                "SQLite.Expression<V>(name), bare or qualified by 'Label'."
+        }
+        let author = declared.authoring()
+        let cases: [(MigrationAuthor, String)] = [
+            (author.depending("ztron", Table("Gallery").alias("g"), on: "ztron", Table("Tool")),
+             notPlain(#"SELECT * FROM "Gallery" AS "g""#)),
+            (author.depending("ztron", Table("Gallery", database: "aux"), on: "ztron", Table("Tool")),
+             notPlain(#"SELECT * FROM "aux"."Gallery""#)),
+            (author.depending("ztron", Table("Gallery").filter(image == "x"), on: "ztron", Table("Tool")),
+             notPlain(#"SELECT * FROM "Gallery" WHERE ("image" = 'x')"#)),
+            (author.depending("ztron", Table("Gallery"), on: "ztron", Table("Tool").limit(1)),
+             notPlain(#"SELECT * FROM "Tool" LIMIT 1"#)),
+            (author.depending("ztron", Table("a.b"), on: "ztron", Table("Tool")),
+             "The model name 'a.b' contains '.', which a reference reads as 'app.Model'."),
+            (author.depending("ztron", Table("Label"), field: Table("VisualMedia")[image], on: "ztron", Table("VisualMedia")),
+             notAField(#""VisualMedia"."image""#)),
+            (author.depending("ztron", Table("Label"), field: image.lowercaseString, on: "ztron", Table("VisualMedia")),
+             notAField(#"lower("image")"#)),
+            (author.depending("ztron", Table("Label"), field: image + "x", on: "ztron", Table("VisualMedia")),
+             notAField(#"("image" || 'x')"#)),
+            (author.depending("ztron", Table("Label").alias("l"), field: image, on: "ztron", Table("VisualMedia")),
+             notPlain(#"SELECT * FROM "Label" AS "l""#)),
+            (author.depending("ztron", Table("Label"), field: image, on: "ztron", Table("a.b")),
+             "The model name 'a.b' contains '.', which a reference reads as 'app.Model'.")
+        ]
+        for (author, message) in cases {
+            XCTAssertEqual([message], author.migrator.issues)
+            XCTAssertEqual([], author.declarations)
+            assertThrows(message, try author.migrator.validate())
+        }
+    }
+
+    // §7.2, D7 and §10, question 17: a typed key the migrator does not declare, or a field the dependent
+    // model does not declare, records the state's text, and nothing is declared.
+    func test_dependencies_typedFormsReportAModelTheMigratorDoesNotDeclare() {
+        let tables = Migrator().models("ztron", Model("Gallery").table("ZTRON_GALLERY"), Model("Tool"),
+                                       Model("Label").field("image", Field(String.self).column("IMAGE")))
+        let cases: [(MigrationAuthor, [String])] = [
+            (tables.authoring().depending("ztron", Table("ZTRON_GALLERY"), on: "ztron", Table("Tool")),
+             ["No installed app with label 'ztron' has a model named 'ztron_gallery'."]),
+            (declared.authoring().depending("ztron", Table("ztron_gallery"), on: "ztron", Table("Tool")),
+             ["No installed app with label 'ztron' has a model named 'ztron_gallery'."]),
+            (declared.authoring().depending("ztron", Table("A"), on: "guides", Table("B")),
+             ["No installed app with label 'ztron' has a model named 'a'.",
+              "No installed app with label 'guides' has a model named 'b'."]),
+            (tables.authoring().depending("ztron", Table("Label"), field: SQLite.Expression<String>("IMAGE"), on: "ztron",
+                                          Table("Tool")),
+             ["ztron.label has no field named 'IMAGE'"]),
+            (tables.authoring().depending("ztron", Table("Label"), field: image, on: "ztron", Table("Nope")),
+             ["No installed app with label 'ztron' has a model named 'nope'."]),
+            (tables.authoring().depending("ztron", Table("Nope"), field: image, on: "ztron", Table("Tool")),
+             ["No installed app with label 'ztron' has a model named 'nope'."])
+        ]
+        for (author, issues) in cases {
+            XCTAssertEqual(issues, author.migrator.issues)
+            XCTAssertEqual([], author.declarations)
+            assertThrows(issues[0], try author.migrator.validate())
+        }
+        XCTAssertEqual(["ztron.label has no field named 'IMAGE'"],
+                       tables.authoring().depending("ztron", Table("Label"), field: SQLite.Expression<String>("IMAGE"),
+                                                    on: "ztron", Table("Nope")).migrator.issues.suffix(1))
+        let string = tables.authoring()
+            .depending("ztron", "ZTRON_GALLERY", on: "ztron", "Tool")
+            .depending("ztron", "Label", field: "IMAGE", on: "ztron", "Tool")
+        XCTAssertEqual([], string.migrator.issues)
+        XCTAssertEqual(2, string.declarations.count)
+    }
+
+    // D14: the typed migrator and author declarations against the history their String twins wrote.
+    func test_typedForms_keepAStringHistory() throws {
+        let tool = Model("Tool").field("name", .char(40))
+        let gallery = Model("Gallery").field("tool", .foreignKey("Tool"))
+        let history = Migrator().app("ztron", Migration("0001_initial").initial().createModel(tool).createModel(gallery))
+            .models("ztron", tool, gallery)
+        let string = history.historyTable("django_migrations").swappable("USER", "ztron.Tool")
+        let db = try Connection()
+        try string.migrate(db)
+        XCTAssertFalse(try string.authoring().depending("ztron", "Gallery", on: "ztron", "Tool").hasChanges())
+
+        let typed = history.historyTable(Table("django_migrations")).swappable("USER", Table("Tool"), app: "ztron")
+        let author = typed.authoring()
+            .depending("ztron", Table("Gallery"), on: "ztron", Table("Tool"))
+            .depending("ztron", Table("Gallery"), field: SQLite.Expression<Int64>("tool"), on: "ztron", Table("Tool"))
+        XCTAssertEqual([], author.migrator.issues)
+        XCTAssertFalse(try author.hasChanges())
+        XCTAssertEqual([], try typed.plan(db))
+    }
+
     func test_modes_chain() {
         let author = Migrator().authoring()
             .named("add_rating").dryRun().empty().merging().updating().withoutHeader().withoutOptimizing()

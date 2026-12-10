@@ -72,7 +72,8 @@ package final class MigrationRecorder {
         if try hasTable() {
             return
         }
-        // The fork renders DDL with a compiler that takes every `?` for a placeholder and traps on it.
+        // The rule of validateDeclarations(), for a recorder used on its own: a `?` in a schema statement
+        // is only ever a placeholder.
         guard !tableName.isEmpty, !tableName.contains("?") else {
             throw MigrationError.schemaMissing(
                 "Unable to create the \(tableName) table (its name must not be empty or contain '?')"

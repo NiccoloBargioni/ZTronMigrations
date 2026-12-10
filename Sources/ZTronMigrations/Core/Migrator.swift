@@ -48,6 +48,14 @@ public struct Migrator: Sendable {
     package var isFakeInitial = false
     package var syncsUnmigratedApps = false
 
+    /// What the typed declarations could not lower, in the order they were made. `validateDeclarations()`
+    /// throws the first one.
+    package var issues: [String] = []
+
+    /// The references the typed `swappable(_:_:app:)` lowered to, in call order. `validate()` looks
+    /// their models up.
+    package var typedSwappables: [String] = []
+
     /// The time source for history rows and generated names. Tests replace it.
     package var now: @Sendable () -> Date = { Date() }
 
@@ -225,7 +233,8 @@ extension Migrator {
     ///
     /// - Parameters:
     ///   - setting: The name models and migrations refer to.
-    ///   - model: The model, as `"app.Model"`.
+    ///   - model: The model, as `"app.Model"`. An empty model swaps no model out, as an empty setting
+    ///     does in Django.
     /// - Returns: A copy of the migrator.
     public func swappable(_ setting: String, _ model: String) -> Migrator {
         with { $0.routing.swappables[setting] = model }

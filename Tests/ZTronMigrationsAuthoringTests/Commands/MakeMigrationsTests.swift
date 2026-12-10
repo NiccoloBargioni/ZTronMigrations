@@ -3,6 +3,16 @@ import SQLite
 @testable import ZTronMigrations
 @testable import ZTronMigrationsAuthoring
 
+private let gallery = Table("Gallery"), toolTable = Table("Tool")
+private let titleColumn = SQLite.Expression<String>("title"), nameColumn = SQLite.Expression<String>("name")
+private let pos = SQLite.Expression<Int>("POS")
+
+/// The closures the typed and String defaults name.
+private enum AdoptionDefaults {
+    static let now: @Sendable () -> Date = { Date(timeIntervalSince1970: 0) }
+    static let nowBinding: @Sendable () -> Binding? = { "1970-01-01T00:00:00.000" }
+}
+
 /// `makemigrations` through the author: what is written, what is printed and what is refused.
 class MakeMigrationsTests: XCTestCase {
     private let tool = Model("Tool").field("name", .char(40))
@@ -429,5 +439,158 @@ class MakeMigrationsTests: XCTestCase {
         XCTAssertEqual(2, try author(both, verbosity: 0).inferringDependencies().makeMigrations().count)
         let source = try XCTUnwrap(files.read("0001_initial.swift", app: "guides"))
         XCTAssertTrue(source.contains(".after(\"ztron\", \"0001_initial\")"), source)
+    }
+
+    // §7.3: the issue of a typed dependency is thrown by every author verb that loads, before it writes.
+    func test_makeMigrations_throwsTheIssueOfATypedDependency() {
+        let issue = "No installed app with label 'ztron' has a model named 'nobody'."
+        let typed = author(history.models("ztron", starredTool)).depending("ztron", Table("Nobody"), on: "ztron", Table("Tool"))
+        let verbs: [() throws -> Void] = [
+            { _ = try typed.makeMigrations() }, { _ = try typed.hasChanges() }, { try typed.rehearse() }
+        ]
+        for verb in verbs {
+            XCTAssertThrowsError(try verb()) { error in
+                guard case MigrationError.badMigration(let message) = error else {
+                    return XCTFail("\(error)")
+                }
+                XCTAssertEqual(issue, message)
+            }
+        }
+        XCTAssertEqual([], files.names)
+    }
+
+    // MARK: - D14: typed declarations of the current schema
+
+    /// A history of `Tool` and `Gallery` in the String form, as an app that adopts typed calls has it.
+    private func adoptionHistory(_ gallery: Model) -> Migrator {
+        Migrator().app("ztron", Migration("0001_initial").initial()
+            .createModel(Model("Tool").field("name", .char(40).unique()))
+            .createModel(gallery))
+    }
+
+    // §3.y: typed relations, collate, generated and default against a history written with "self",
+    // "ztron.Tool" and a bare name.
+    func test_makeMigrations_typedFields_haveNoChanges() throws {
+        let string = Model("Gallery")
+            .field("parent", .foreignKey("self").null())
+            .field("tool", .foreignKey("ztron.Tool"))
+            .field("other", .foreignKey("Tool").null())
+            .field("title", Field(String.self).collate("NOCASE"))
+            .field("loud", .generated(titleColumn.uppercaseString, as: Field(String.self)))
+            .field("taken", Field(Date.self).default("AdoptionDefaults.now", AdoptionDefaults.nowBinding))
+        let typed = Model("Gallery")
+            .field("parent", .foreignKey(gallery).null())
+            .field("tool", .foreignKey(toolTable, app: "ztron"))
+            .field("other", .foreignKey(toolTable).null())
+            .field("title", Field(String.self).collate(.nocase))
+            .field("loud", .generated(titleColumn.uppercaseString))
+            .field("taken", Field(Date.self).default("AdoptionDefaults.now", AdoptionDefaults.now))
+        let current = adoptionHistory(string).models("ztron", Model("Tool").field("name", .char(40).unique()), typed)
+        XCTAssertEqual([], try author(current).makeMigrations())
+        XCTAssertEqual("No changes detected\n", output.text)
+        XCTAssertFalse(try author(current).hasChanges())
+    }
+
+    // §9.4, question 4: the typed column and references of a field.
+    func test_makeMigrations_typedColumnsAndReferences_haveNoChanges() throws {
+        let string = Model("Gallery")
+            .field("position", Field(Int.self).column("POS"))
+            .field("owner", Field(String.self).references("Tool", "name").null())
+            .field("maker", Field(String.self).references("ztron.Tool", "name").null())
+        let typed = Model("Gallery")
+            .field("position", Field(Int.self).column(pos))
+            .field("owner", Field(String.self).references(toolTable, nameColumn).null())
+            .field("maker", Field(String.self).references(toolTable, toolTable[nameColumn], app: "ztron").null())
+        let current = adoptionHistory(string).models("ztron", Model("Tool").field("name", .char(40).unique()), typed)
+        XCTAssertEqual([], try author(current).makeMigrations())
+        XCTAssertEqual("No changes detected\n", output.text)
+        XCTAssertFalse(try author(current).hasChanges())
+    }
+
+    // §5.2: a history that renames with the typed verb is the state of the current schema, and the
+    // author, told yes, writes the same pair for the same change.
+    func test_makeMigrations_typedRename_matchesTheRenamedSchema() throws {
+        let initial = Migration("0001_initial").initial()
+            .createModel(Model("GALLERY").table("GALLERY").field("name", .char(40)))
+            .createModel(Model("TOOL").table("TOOL").field("gallery", .foreignKey("GALLERY")))
+        let renamed = [Model("PICTURE").table("PICTURE").field("name", .char(40)),
+                       Model("TOOL").table("TOOL").field("gallery", .foreignKey("PICTURE"))]
+        let typed = Migrator().app("ztron", initial, Migration("0002_rename").after("0001_initial")
+            .renameModel(Table("GALLERY"), to: Table("PICTURE")))
+        XCTAssertFalse(try author(typed.models("ztron", renamed)).hasChanges())
+
+        let questioner = ScriptedQuestioner(renamesModels: true)
+        let keys = try author(Migrator().app("ztron", initial).models("ztron", renamed)).questioner(questioner).makeMigrations()
+        XCTAssertEqual(["askRenameModel(ztron, GALLERY, PICTURE)"], questioner.questions)
+        XCTAssertEqual([MigrationKey("ztron", "0002_rename_gallery_picture_alter_picture_table")], keys)
+        XCTAssertEqual("""
+            import SQLite
+            import ZTronMigrations
+
+            extension ZTronSchema {
+                static let migration0002RenameGalleryPictureAlterPictureTable = Migration("0002_rename_gallery_picture_alter_picture_table")
+                    .after("0001_initial")
+                    .renameModel("GALLERY", to: "PICTURE")
+                    .alterModelTable("picture", to: "PICTURE")
+            }
+
+            """, files.read("0002_rename_gallery_picture_alter_picture_table.swift", app: "ztron"))
+    }
+
+    // §6.8, D14: each typed trigger declaration and the typed view replace the String declaration of the
+    // same statement, against an unchanged String history that spells the model Gallery or GALLERY.
+    func test_typedTrigger_onATableNamedLikeItsModel_hasNoChanges() throws {
+        let galleries = Table("GALLERY"), summary = View("gallery_summary")
+        let forbid = galleries.createTrigger("forbid", .before, .insert, when: NEW[titleColumn] == "") { raise(.abort, "x") }
+        let touch = galleries.createTrigger("touch", .after, .update()) { raise(.ignore) }
+        let insertSummary = summary.createTrigger("insert_summary", insteadOf: .insert) { raise(.ignore) }
+        let deleteSummary = summary.createTrigger("delete_summary", insteadOf: .delete, when: OLD[titleColumn] != "") {
+            raise(.ignore)
+        }
+        let viewSQL = summary.create(galleries.select(titleColumn))
+        for spelling in ["Gallery", "GALLERY"] {
+            let gallery = Model(spelling).table("GALLERY").field("title", .char(40))
+            let history = Migrator().app("ztron", Migration("0001_initial").initial()
+                .createModel(gallery)
+                .createView("gallery_summary", viewSQL, dependsOn: [spelling])
+                .createTrigger("forbid", on: spelling, forbid)
+                .createTrigger("touch", on: spelling, touch)
+                .createTrigger("insert_summary", on: "gallery_summary", insertSummary)
+                .createTrigger("delete_summary", on: "gallery_summary", deleteSummary))
+            let string = history.models("ztron", gallery)
+                .view("ztron", "gallery_summary", viewSQL, dependsOn: [spelling])
+                .trigger("ztron", "forbid", on: spelling, forbid)
+                .trigger("ztron", "touch", on: spelling, touch)
+                .trigger("ztron", "insert_summary", on: "gallery_summary", insertSummary)
+                .trigger("ztron", "delete_summary", on: "gallery_summary", deleteSummary)
+            XCTAssertFalse(try author(string).hasChanges(), spelling)
+
+            // One declaration at a time, then all of them.
+            let typedView = history.models("ztron", gallery)
+                .view("ztron", summary, galleries.select(titleColumn), dependsOn: [galleries])
+                .trigger("ztron", "forbid", on: spelling, forbid)
+                .trigger("ztron", "touch", on: spelling, touch)
+                .trigger("ztron", "insert_summary", on: "gallery_summary", insertSummary)
+                .trigger("ztron", "delete_summary", on: "gallery_summary", deleteSummary)
+            XCTAssertFalse(try author(typedView).hasChanges(), spelling)
+            let typedForbid = history.models("ztron", gallery)
+                .view("ztron", "gallery_summary", viewSQL, dependsOn: [spelling])
+                .trigger("ztron", "forbid", on: galleries, .before, .insert, when: NEW[titleColumn] == "") { raise(.abort, "x") }
+                .trigger("ztron", "touch", on: spelling, touch)
+                .trigger("ztron", "insert_summary", on: "gallery_summary", insertSummary)
+                .trigger("ztron", "delete_summary", on: "gallery_summary", deleteSummary)
+            XCTAssertFalse(try author(typedForbid).hasChanges(), spelling)
+            let typed = history.models("ztron", gallery)
+                .view("ztron", summary, galleries.select(titleColumn), dependsOn: [galleries])
+                .trigger("ztron", "forbid", on: galleries, .before, .insert, when: NEW[titleColumn] == "") { raise(.abort, "x") }
+                .trigger("ztron", "touch", on: galleries, .after, .update()) { raise(.ignore) }
+                .trigger("ztron", "insert_summary", on: summary, insteadOf: .insert) { raise(.ignore) }
+                .trigger("ztron", "delete_summary", on: summary, insteadOf: .delete, when: OLD[titleColumn] != "") {
+                    raise(.ignore)
+                }
+            XCTAssertEqual([], typed.issues)
+            XCTAssertFalse(try author(typed).hasChanges(), spelling)
+            XCTAssertEqual([], try author(typed).makeMigrations(), spelling)
+        }
     }
 }

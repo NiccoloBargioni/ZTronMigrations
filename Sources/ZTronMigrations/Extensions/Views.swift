@@ -94,8 +94,10 @@ package struct DeleteView: MigrationOperation, Equatable {
         try validateSchemaObjectName("view", name)
     }
 
+    /// The triggers on the view leave the state with it, as SQLite drops them with the view.
     package func stateForwards(_ appLabel: String, _ state: inout ProjectState) throws {
         try state.removeView(appLabel, name)
+        state.triggers.removeAll { resolveRelation($0.model, app: $0.app, model: $0.model) == ModelKey(appLabel, name) }
     }
 
     /// The view as the given state has it.
@@ -111,10 +113,14 @@ package struct DeleteView: MigrationOperation, Equatable {
         try view(appLabel, in: from).drop(editor)
     }
 
-    /// Creates the view again from the statement the state before the deletion has.
+    /// Creates the view again from the statement the state before the deletion has, and the triggers
+    /// on it, which SQLite dropped with it.
     package func databaseBackwards(_ appLabel: String, _ editor: SchemaEditor, from: ProjectState,
                                    to: ProjectState) throws {
         try view(appLabel, in: to).create(editor)
+        for trigger in to.triggers(on: ModelKey(appLabel, name)) {
+            try trigger.create(editor, in: to)
+        }
     }
 
     package func describe() -> String {

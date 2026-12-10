@@ -14,6 +14,11 @@ Swift on top of ZTronSQLiteSwift. These are the rules its code follows.
     `MigrationQuestioner`, `PromptIO`, `MigrationFiles`).
   - Declarations never throw and never trap. Mistakes are reported by the first verb, as a
     `MigrationError`.
+  - A typed overload, one that takes the fork's `Table`, `View`, column expressions or
+    statements, lowers to its String twin and builds values `==` to the twin's. On
+    `OperationChain` one that has the labels of a String verb is `@_disfavoredOverload`, and one
+    that puts an existential, an array or a variadic where the String form takes a `String` gets
+    a label of its own (`runSQL(statements:)`, `runSQL(bound:)`, `createView(_:as:)`).
 
 ## Porting from Django
 
@@ -30,7 +35,12 @@ Swift on top of ZTronSQLiteSwift. These are the rules its code follows.
 
   - Swift 6 language mode, no warnings (`make test` builds with `-warnings-as-errors`).
   - SwiftLint 0.63.1 `--strict` with the configuration copied from the fork (`make lint`): line
-    150, function body 60, type body 350, file 500.
+    150, function body 60, type body 350, file 500. A documented function with more than five
+    parameters carries one `// swiftlint:disable:this function_parameter_count` at the end of
+    its declaration's first line; never a `disable` and `enable` pair.
+  - A chain of String verbs with one wrong link must report that link's own error, not "unable
+    to type-check this expression in reasonable time" (`make diagnostics`). A verb that gains a
+    typed overload adds its line to `Scripts/chain-diagnostics.sh`.
   - No file header. One main type per file, extensions in `Type+Topic.swift`.
   - SQL is built with the fork's public builders. A client value never reaches SQL text by
     interpolation; identifiers go through `quoteName`.
@@ -41,5 +51,6 @@ Swift on top of ZTronSQLiteSwift. These are the rules its code follows.
 
   - XCTest, `class <Subject>Tests`, methods `test_<subject>_<behaviour>`.
   - `MigrationTestCase` gives an in-memory database and the statements it ran.
+  - What the compiler must report is checked by `make diagnostics`, outside XCTest.
   - `make coverage` enforces 97.5% line coverage for the package and for each library target, and
     90% for every file. There is no exclusion list.

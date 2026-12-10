@@ -147,6 +147,18 @@ class CommandLineTests: XCTestCase {
         XCTAssertFalse(console.errorText.hasPrefix("CommandError"))
     }
 
+    // §7.3, D7: the command line prints the issue of a typed dependency and exits with 1.
+    func test_commandLine_printsTheIssueOfATypedDependency() throws {
+        let typed = migrator.authoring().depending("notes", Table("Note"), on: "notes", Table("Tag"))
+        for line in ["migrate -v 0", "showmigrations", "sqlmigrate notes 0001", "makemigrations --dry-run"] {
+            console = BufferedOutput()
+            XCTAssertEqual(1, run(line, typed), line)
+            XCTAssertEqual("MigrationError: No installed app with label 'notes' has a model named 'note'.\n", console.errorText,
+                           line)
+        }
+        XCTAssertEqual([], try tables())
+    }
+
     func test_help_printsTheGrammar() {
         XCTAssertEqual(0, run("migrate --help"))
         XCTAssertTrue(console.text.hasPrefix("usage: migrate [options] [app_label] [migration_name]"))

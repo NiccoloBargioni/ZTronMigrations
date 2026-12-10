@@ -122,7 +122,10 @@ extension Field {
 }
 
 /// The check registration runs on the SQL fragments an operation carries: one `?` per bound value,
-/// and only as a placeholder, because the fork's DDL compiler traps on anything else.
+/// and only as a placeholder. The fork traps on a placeholder with no value left. It reads a `?`
+/// inside quotes, a string literal or a comment as text, but `SQLFragment.isValid` counts every `?`,
+/// because the fork's trigger builder joins its pieces before it renders them, where a count per piece
+/// that skipped quotes would be wrong.
 enum OperationFragments {
     static func validate(_ fragments: [SQLFragment], model: String) throws {
         for fragment in fragments where !fragment.isValid {
@@ -162,6 +165,9 @@ package struct AddField: FieldOperation, Equatable {
     }
 
     package func validate() throws {
+        if let issue = field.issues.first {
+            throw MigrationError.badMigration(issue)
+        }
         try OperationFragments.validate(field.fragments, model: modelName)
         try field.requireReferences(name, model: modelName)
     }
@@ -314,6 +320,9 @@ package struct AlterField: FieldOperation, Equatable {
     }
 
     package func validate() throws {
+        if let issue = field.issues.first {
+            throw MigrationError.badMigration(issue)
+        }
         try OperationFragments.validate(field.fragments, model: modelName)
         try field.requireReferences(name, model: modelName)
     }

@@ -53,6 +53,29 @@ class AddConstraintTests: FieldOperationTestCase {
                      try AddConstraint(modelName: "Pony", constraint: greaterThanTwo).stateForwards("app", &state))
     }
 
+    // §2.3: the operation throws the first issue of its constraint, before its own checks.
+    func test_addConstraint_throwsTheFirstIssueOfItsConstraint() {
+        var constraint = Constraint.foreignKey("fk", [], references: "Pony", [])
+        constraint.issues = ["first", "second"]
+        assertThrows("first", try AddConstraint(modelName: "Pony", constraint: constraint).validate())
+    }
+
+    // §4.y: a typed constraint's issues reach validate().
+    func test_addConstraint_throwsTheIssueOfATypedConstraint() {
+        let pink = SQLite.Expression<Int>("pink")
+        assertThrows("'\"Pony\".\"pink\"' does not name a field of constraint 'u': a field is named by its column, " +
+                        "SQLite.Expression<V>(name), bare.",
+                     try AddConstraint(modelName: "Pony", constraint: .unique("u", Table("Pony")[pink])).validate())
+        assertThrows("The SQL of constraint 'c' is the bound value 'pink > 2', not an expression: a Swift value passed as " +
+                        "SQL is bound, not parsed. Write it with the SQLite.swift DSL.",
+                     try AddConstraint(modelName: "Pony", constraint: .check("c", "pink > 2")).validate())
+        assertThrows("'SELECT * FROM \"Pony\" AS \"p\"' does not name a model: a model is named by a plain Table(name), " +
+                        "without a database, an alias or a clause.",
+                     try AddConstraint(modelName: "Pony", constraint: .foreignKey("fk", [pink], references: Table("Pony").alias("p"),
+                                                                                  [pink])).validate())
+        XCTAssertNoThrow(try AddConstraint(modelName: "Pony", constraint: .unique("u", pink)).validate())
+    }
+
     func test_addConstraint_validatesItsFragments() {
         XCTAssertNoThrow(try AddConstraint(modelName: "Pony", constraint: greaterThanTwo).validate())
         let broken = SQLite.Expression<Bool>("\"pink\" > ? AND \"pink\" < ?", [2])
@@ -153,6 +176,22 @@ class AlterConstraintTests: FieldOperationTestCase {
 
     private var altered: Constraint {
         .unique(constraintName, "pink", "weight")
+    }
+
+    func test_alterConstraint_throwsTheFirstIssueOfItsConstraint() {
+        var constraint = altered
+        constraint.issues = ["first", "second"]
+        assertThrows("first", try AlterConstraint(modelName: "Pony", name: constraintName, constraint: constraint).validate())
+        XCTAssertNoThrow(try AlterConstraint(modelName: "Pony", name: constraintName, constraint: altered).validate())
+    }
+
+    // §4.y: a typed constraint's issues reach validate().
+    func test_alterConstraint_throwsTheIssueOfATypedConstraint() {
+        let pink = SQLite.Expression<Int>("pink")
+        assertThrows("'abs(\"pink\")' does not name a field of constraint 'test_alter_constraint_pony_fields_uq': a field is " +
+                        "named by its column, SQLite.Expression<V>(name), bare.",
+                     try AlterConstraint(modelName: "Pony", name: constraintName,
+                                         constraint: .unique(constraintName, pink.absoluteValue)).validate())
     }
 
     func test_alterConstraint_describesItself() {

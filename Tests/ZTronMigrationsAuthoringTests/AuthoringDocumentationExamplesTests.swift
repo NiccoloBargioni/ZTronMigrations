@@ -191,6 +191,69 @@ final class AuthoringDocumentationExamplesTests: XCTestCase {
         XCTAssertEqual(["ztron/0003_add_rating.swift", "ztron/Migrations.swift"], files.names)
     }
 
+    // Authoring Migrations: Declaring Dependencies, the typed chain. A typed author and a String author
+    // write the same files; without the dependencies the models are written in name order.
+    func test_typedDependencies_writeWhatTheStringOnesWrite() throws {
+        let migrator = Migrator().app("ztron", [Migration]()).models(
+            "ztron",
+            Model("VisualMedia").field("path", Field(String.self)),
+            Model("Tool").field("name", Field(String.self)).table("TOOL"),
+            Model("Label").field("image", Field(String.self)),
+            Model("Gallery").field("name", Field(String.self)).table("GALLERY")
+        )
+        func written(_ author: MigrationAuthor) throws -> String {
+            let files = MemoryFiles()
+            XCTAssertEqual([MigrationKey("ztron", "0001_initial")],
+                           try author.writing("ztron", to: migrationsDirectory, extending: "ZTronSchema").files(files)
+                               .withoutHeader().makeMigrations())
+            return try XCTUnwrap(files.read("0001_initial.swift", app: "ztron"))
+        }
+        func order(_ source: String) -> [String] {
+            ["Gallery", "Label", "Tool", "VisualMedia"].sorted {
+                source.range(of: "Model(\"\($0)\")")?.lowerBound ?? source.endIndex <
+                    source.range(of: "Model(\"\($1)\")")?.lowerBound ?? source.endIndex
+            }
+        }
+        let author = migrator.authoring()
+        let typed = try written(author
+            .depending("ztron", Table("GALLERY"), on: "ztron", Table("TOOL"))
+            .depending("ztron", Table("Label"), field: SQLite.Expression<String>("image"), on: "ztron", Table("VisualMedia")))
+        let string = try written(author
+            .depending("ztron", "Gallery", on: "ztron", "Tool")
+            .depending("ztron", "Label", field: "image", on: "ztron", "VisualMedia"))
+        XCTAssertEqual(string, typed)
+        XCTAssertEqual(["Tool", "VisualMedia", "Gallery", "Label"], order(typed))
+        XCTAssertEqual(["Gallery", "Label", "Tool", "VisualMedia"], order(try written(author)))
+    }
+
+    // Declaring a Schema: Models. A model whose name is its table's takes the typed form without a change;
+    // another spelling of a field, or a model named after another table, is a change.
+    func test_typedModels_adoptAsTheGuideSays() throws {
+        let gallery = Table("GALLERY"), visualMedia = Table("VISUAL_MEDIA")
+        let name = SQLite.Expression<String>("name"), rating = SQLite.Expression<Double?>("rating")
+        let path = SQLite.Expression<String>("path")
+        let history = Migration("0001_initial").initial()
+            .createModel(Model("Gallery").table("GALLERY").field("name", Field(String.self)).field("rating", .float().null()))
+            .createModel(Model("VisualMedia").table("VISUAL_MEDIA").field("path", Field(String.self)))
+        func operations(_ models: Model...) throws -> [String] {
+            let files = MemoryFiles()
+            let written = try Migrator().app("ztron", history).models("ztron", models).authoring()
+                .writing("ztron", to: migrationsDirectory, extending: "ZTronSchema").files(files).withoutHeader().makeMigrations()
+            return try written.map { try XCTUnwrap(files.read("\($0.name).swift", app: "ztron")) }
+                .flatMap { $0.split(separator: "\n").filter { $0.hasPrefix("        .") }.map { String($0.dropFirst(8)) } }
+        }
+        let typedGallery = Model(gallery).field(name).field(rating, .float().null())
+        XCTAssertEqual([], try operations(typedGallery, Model("VisualMedia").table(visualMedia).field(path)))
+        XCTAssertEqual([".after(\"0001_initial\")", ".alterField(\"gallery\", \"rating\", Field(Double.self).null())"],
+                       try operations(Model(gallery).field(name).field(rating), Model("VisualMedia").table(visualMedia).field(path)))
+        let renamed = Migrator().app("ztron", history).models("ztron", typedGallery, Model(visualMedia).field(path)).authoring()
+        XCTAssertThrowsError(try renamed.hasChanges()) { error in
+            XCTAssertEqual("Migration ztron.0002_visual_media_delete_visualmedia does not apply: operation 1 (Create model " +
+                           "VISUAL_MEDIA) failed: table \"VISUAL_MEDIA\" already exists (code: 1). Nothing was written.",
+                           "\(error)")
+        }
+    }
+
     // Authoring Migrations: Squashing and Optimizing, The Command Line
     func test_squashOptimizeAndTheCommandLine() throws {
         let files = MemoryFiles()
