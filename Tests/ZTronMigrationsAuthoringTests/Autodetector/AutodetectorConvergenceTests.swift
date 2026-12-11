@@ -191,4 +191,16 @@ class AutodetectorConvergenceTests: AutodetectorTestCase {
         try assertConverges(before, after)
         try assertConverges(after, before)
     }
+
+    func test_aRecreatedView_convergesWithItsTriggersAndWhatNamesIt() throws {
+        var before = makeProjectState([Fixture.authorName])
+        before.views = [ViewState(app: "testapp", name: "names", sql: "CREATE VIEW \"names\" AS SELECT 1"),
+                        ViewState(app: "testapp", name: "summary", sql: "CREATE VIEW \"summary\" AS SELECT * FROM \"names\"")]
+        before.triggers = [TriggerState(app: "testapp", name: "names_insert", model: "names", sql: "CREATE TRIGGER ...")]
+        var after = makeProjectState([Fixture.authorNameLonger])
+        after.views = [ViewState(app: "testapp", name: "names", sql: "CREATE VIEW \"names\" AS SELECT 2"), before.views[1]]
+        after.triggers = before.triggers
+        try assertConverges(before, after)
+        try assertConverges(after, before)
+    }
 }

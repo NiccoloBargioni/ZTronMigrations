@@ -211,6 +211,24 @@ class MigratorDeclarationTests: XCTestCase {
         XCTAssertLessThan(abs(Migrator().now().timeIntervalSinceNow), 5)
     }
 
+    // §7.1, D1: the typed environment declarations set what their String twins set.
+    func test_environment_typedFormsLowerToTheStringForms() {
+        XCTAssertEqual(Migrator().historyTable("django_migrations").historyTableName,
+                       Migrator().historyTable(Table("django_migrations")).historyTableName)
+        let typed = Migrator().swappable("USER", Table("PERSON"), app: "people")
+        let string = Migrator().swappable("USER", "people.PERSON")
+        XCTAssertEqual(string.routing.swappables, typed.routing.swappables)
+        XCTAssertEqual(MigrationKey("people", "__first__"), typed.swappableDependency("USER"))
+        XCTAssertEqual(string.swappableDependency("USER"), typed.swappableDependency("USER"))
+        let user = Model("User").swappable("USER").with { $0.appLabel = "auth" }
+        XCTAssertEqual(string.routing.swapped(user), typed.routing.swapped(user))
+        XCTAssertEqual(Model("Person").with { $0.appLabel = "people" }.key,
+                       resolveRelation(typed.routing.swappables["USER"] ?? "", app: "", model: ""))
+        XCTAssertEqual(["people.PERSON"], typed.typedSwappables)
+        XCTAssertEqual([], string.typedSwappables)
+        XCTAssertEqual([], typed.issues + Migrator().historyTable(Table("django_migrations")).issues)
+    }
+
     func test_modes_chain() {
         XCTAssertFalse(Migrator().isFake || Migrator().isFakeInitial || Migrator().syncsUnmigratedApps)
         XCTAssertTrue(Migrator().fake().isFake)
@@ -240,5 +258,13 @@ class MigratorDeclarationTests: XCTestCase {
         XCTAssertNil(routing.swapped(model("accounts", "Person").swappable("USER")))
         XCTAssertNil(routing.swapped(model("auth", "User").swappable("OTHER")))
         XCTAssertNil(routing.swapped(model("auth", "User")))
+    }
+
+    // Django: Options.swapped takes an empty setting for none.
+    func test_routing_takesAnEmptySwappableModelForUnset() {
+        let routing = Migrator().swappable("USER", "").routing
+        let user = Model("User").swappable("USER").with { $0.appLabel = "auth" }
+        XCTAssertNil(routing.swapped(user))
+        XCTAssertTrue(routing.allowMigrateModel(user))
     }
 }

@@ -16,6 +16,11 @@ test:
 lint: $(SWIFTLINT)
 	$< --strict
 
+# D15's compile check: a chain of String verbs with one wrong link must report that link's error.
+diagnostics:
+	swift build --target ZTronMigrations -Xswiftc -warnings-as-errors
+	sh Scripts/chain-diagnostics.sh "$$(swift build --show-bin-path)"
+
 lint-fix: $(SWIFTLINT)
 	$< --fix
 
@@ -57,4 +62,4 @@ $(SWIFTLINT):
 	mkdir -p bin; \
 	mv swiftlint $@
 
-.PHONY: test lint lint-fix coverage
+.PHONY: test lint lint-fix coverage diagnostics

@@ -66,6 +66,25 @@ class CreateModelTests: ModelOperationTestCase {
         assertThrows(message, try CreateModel(model: Model("Pony").inheriting("test_crmo.Pony", "test_crmo.pony")).validate())
     }
 
+    // §4.y: the issues of a typed model and of its parts reach validate().
+    func test_validate_reportsTheIssuesOfATypedModel() {
+        let ponies = Table("PONY")
+        let plain = "a model is named by a plain Table(name), without a database, an alias or a clause."
+        assertThrows("'SELECT * FROM \"PONY\" AS \"p\"' does not name a model: \(plain)",
+                     try CreateModel(model: Model(ponies.alias("p")).field("id", .auto())).validate())
+        assertThrows("'abs(\"pink\")' does not name a field of model PONY: a field is named by its column, " +
+                        "SQLite.Expression<V>(name), bare or qualified by 'PONY'.",
+                     try CreateModel(model: Model(ponies).field(pink).unique("u", pink.absoluteValue)).validate())
+        assertThrows("'abs(\"pink\")' does not name a field of index 'i': a field is named by its column, " +
+                        "SQLite.Expression<V>(name), bare. An index on expressions is declared with Index(_:expressions:).",
+                     try CreateModel(model: Model(ponies).field(pink).index(Index("i", on: pink.absoluteValue))).validate())
+        assertThrows("The SQL of constraint 'c' is the bound value 'pink > 0', not an expression: a Swift value passed as " +
+                        "SQL is bound, not parsed. Write it with the SQLite.swift DSL.",
+                     try CreateModel(model: Model(ponies).field(pink).check("c", "pink > 0")).validate())
+        XCTAssertNoThrow(try CreateModel(model: Model(ponies).field(pink).field(ponies[SQLite.Expression<String>("name")]))
+            .validate())
+    }
+
     func test_validate_acceptsAWellFormedModel() {
         XCTAssertNoThrow(try createPony.validate())
         XCTAssertNoThrow(try CreateModel(model: shetlandPony("test_crmoih")).validate())

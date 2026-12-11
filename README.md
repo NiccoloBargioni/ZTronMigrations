@@ -34,6 +34,11 @@ enum ZTronSchema {
 try ZTronSchema.migrator.migrate(db)
 ```
 
+The same declarations also take the fork's own values, a `Table` for a model and a column
+expression for a field, and lower to these calls; see
+[Documentation/Index.md](Documentation/Index.md#declaring-a-schema). Generated migrations are
+written in the String form shown here.
+
 ```swift
 import ZTronMigrationsUI
 
@@ -73,9 +78,10 @@ dependency is ZTronSQLiteSwift, expected next to this package at `../ZTronSQLite
 ## Development
 
 ```sh
-make test       # swift test
-make lint       # SwiftLint 0.63.1, --strict
-make coverage   # line coverage gate: 97.5% per library target, 90% per file
+make test         # swift test
+make lint         # SwiftLint 0.63.1, --strict
+make diagnostics  # a chain of String verbs with one wrong link reports that link's error
+make coverage     # line coverage gate: 97.5% per library target, 90% per file
 ```
 
 ## License

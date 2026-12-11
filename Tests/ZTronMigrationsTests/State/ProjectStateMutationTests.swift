@@ -59,6 +59,24 @@ class ProjectStateMutationTests: XCTestCase {
                      try state.renameModel("ztron", "Tool", "Other"))
     }
 
+    // §3.z: a typed self reference lowers to the bare name, which a rename repoints; "self" stays.
+    func test_renameModel_repointsATypedSelfReference() throws {
+        let node = Model("Node").field("id", .auto()).field("parent", .foreignKey(Table("Node")).null())
+            .field("twin", .foreignKey("self").null())
+        var state = ProjectState()
+        state.addModel(node.with { $0.appLabel = "ztron" })
+        try state.renameModel("ztron", "Node", "Vertex")
+        XCTAssertEqual("ztron.Vertex", try state.model("ztron", "vertex").fields["parent"]?.relation?.to)
+        XCTAssertEqual("self", try state.model("ztron", "vertex").fields["twin"]?.relation?.to)
+
+        let db = try Connection()
+        try Migrator().app("ztron", Migration("0001_initial").initial().createModel(node),
+                           Migration("0002_rename").after("0001_initial").renameModel("Node", to: "Vertex"))
+            .migrate(db)
+        let sql = try XCTUnwrap(try db.scalar("SELECT sql FROM sqlite_master WHERE name = 'ztron_vertex'") as? String)
+        XCTAssertEqual(3, sql.components(separatedBy: "REFERENCES \"ztron_vertex\"").count, sql)
+    }
+
     func test_renameModel_leavesBasesAlone() throws {
         var state = makeState()
         state.addModel(stateModel("ztron", "Child", ["id": .auto()]).inheriting("ztron.Tool"))

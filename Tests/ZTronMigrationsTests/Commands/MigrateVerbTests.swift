@@ -66,6 +66,30 @@ class MigrateVerbTests: MigrationTestCase {
                      try Library.migrator.migrate(db, "migrations", to: "000"))
     }
 
+    // §7.3, D7: each of the nine verbs throws a typed declaration's issue before it touches the database.
+    func test_verbs_reportAnIssueBeforeTouchingTheDatabase() throws {
+        let migrator = Library.migrator.historyTable(Table("django_migrations").alias("h"))
+        let message = "'SELECT * FROM \"django_migrations\" AS \"h\"' does not name a history table: a history table " +
+            "is named by a plain Table(name), without a database, an alias or a clause."
+        assertThrows(message, try migrator.migrate(db))
+        assertThrows(message, try migrator.migrate(db, "migrations", to: "0001"))
+        assertThrows(message, try migrator.plan(db))
+        assertThrows(message, try migrator.plan(db, "migrations", to: "0001"))
+        assertThrows(message, try migrator.prune(db, "migrations"))
+        assertThrows(message, try migrator.status(db))
+        assertThrows(message, try migrator.show(db))
+        assertThrows(message, try migrator.showPlan(db))
+        assertThrows(message, try migrator.sql(db, "migrations", "0001"))
+        XCTAssertEqual(0, try db.scalar("SELECT count(*) FROM sqlite_master") as? Int64)
+    }
+
+    // §7.1: the typed history table is the String one's.
+    func test_migrate_recordsInATypedHistoryTable() throws {
+        try Library.migrator.historyTable(Table("django_migrations")).migrate(db)
+        XCTAssertEqual(all, try history("django_migrations"))
+        XCTAssertEqual(["migrations_author", "migrations_book"], try schemaTables(excluding: "django_migrations"))
+    }
+
     // Django: test_commands.MigrateTests.test_migrate_conflict_exit
     func test_migrate_refusesConflictingLeaves() {
         let conflicting = Library.migrator.app("migrations", Migration("0002_conflicting_second").after("0001_initial"))

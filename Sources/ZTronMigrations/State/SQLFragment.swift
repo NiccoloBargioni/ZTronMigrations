@@ -3,8 +3,9 @@ import SQLite
 /// A SQL fragment captured from a type-safe expression: a template with `?` placeholders, and the
 /// values that fill them.
 ///
-/// The two are kept apart because the fork renders unbound statements with a compiler that treats
-/// every `?` in a template as a placeholder. Equality and hashing are on the rendered SQL.
+/// The two are kept apart, as the fork keeps them: it fills each placeholder with the next value only
+/// when it renders a statement, and traps on a placeholder with no value left. Equality and hashing
+/// are on the rendered SQL.
 package struct SQLFragment: Hashable, Sendable, Expressible, CustomStringConvertible {
     /// The SQL text, with one `?` per binding.
     package let template: String

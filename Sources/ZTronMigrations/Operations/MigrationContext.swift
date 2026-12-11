@@ -126,11 +126,9 @@ public final class MigrationContext {
         guard let field = fields[fieldName], let datatype = try state.datatype(of: field, in: model) else {
             throw QueryError.noSuchColumn(name: fieldName, columns: fields.pairs.filter(\.field.isConcrete).map(\.name))
         }
-        let (wanted, actual) = (SQLiteAffinity(declaredDatatype), SQLiteAffinity(datatype))
-        guard wanted == actual || wanted == .numeric || actual == .numeric else {
+        guard SQLiteAffinity.agree(datatype, readAs: declaredDatatype) else {
             throw MigrationError.typeMismatch(
-                "\(model.label).\(fieldName) is declared \(pythonRepr(datatype)) (\(actual.rawValue) affinity) " +
-                    "and cannot be read as \(declaredDatatype) (\(wanted.rawValue) affinity)."
+                DeclarationIssue.typeMismatch("\(model.label).\(fieldName)", declared: datatype, readAs: declaredDatatype)
             )
         }
         return field.column(named: fieldName)
@@ -159,5 +157,16 @@ package enum SQLiteAffinity: String, Sendable {
         } else {
             self = .numeric
         }
+    }
+
+    /// `true` when a column of type `datatype` can be read as a type declared `declaredDatatype`: the
+    /// same affinity, or `NUMERIC` on either side.
+    ///
+    /// - Parameters:
+    ///   - datatype: The column's declared type.
+    ///   - declaredDatatype: The declared type of the Swift type it is read as, `V.declaredDatatype`.
+    package static func agree(_ datatype: String, readAs declaredDatatype: String) -> Bool {
+        let (wanted, actual) = (SQLiteAffinity(declaredDatatype), SQLiteAffinity(datatype))
+        return wanted == actual || wanted == .numeric || actual == .numeric
     }
 }

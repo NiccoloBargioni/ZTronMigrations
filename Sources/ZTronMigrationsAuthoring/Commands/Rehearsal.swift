@@ -64,14 +64,14 @@ package enum Rehearsal {
         }
     }
 
-    /// Creates the tables, triggers and views of a state.
+    /// Creates the tables, views and triggers of a state, in that order: a trigger can be on a view.
     private static func build(_ state: ProjectState, in db: Connection, _ routing: MigrationRouting) throws {
         try db.schemaEditor(routing: routing) { editor in
             for model in state.orderedModels where routing.allowMigrateModel(model) {
                 try editor.createModel(model, in: state)
                 try editor.alterIndexTogether(model, [], model.indexTogether)
             }
-            for statement in state.triggers.map(\.sql) + state.views.map(\.sql) {
+            for statement in state.views.map(\.sql) + state.triggers.map(\.sql) {
                 try editor.execute(statement)
             }
         }

@@ -69,6 +69,10 @@ public struct Field: Equatable, Sendable {
     /// `true` for the `id` a model gets when it declares no primary key.
     package var autoCreated = false
 
+    /// What a typed form could not lower, in the order it was found. The operation that carries the
+    /// field throws the first one.
+    package var issues: [String] = []
+
     package init(kind: Kind, datatype: String?) {
         self.kind = kind
         self.datatype = datatype

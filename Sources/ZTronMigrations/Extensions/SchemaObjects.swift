@@ -36,8 +36,9 @@ extension MigrationOperation {
     }
 }
 
-/// Refuses a name that is empty, or that the fork's statement compiler cannot render: it takes every
-/// `?` for a placeholder, and the statement that drops the object is built by it.
+/// Refuses a name that is empty or contains `?`. The fork renders a `?` inside a quoted name as text,
+/// but the package keeps the editor's rule (`SchemaEditor.requireRenderable`): a `?` in a schema
+/// statement is only ever a placeholder.
 func validateSchemaObjectName(_ kind: String, _ name: String) throws {
     if name.isEmpty {
         throw MigrationError.badMigration("A \(kind) needs a name.")

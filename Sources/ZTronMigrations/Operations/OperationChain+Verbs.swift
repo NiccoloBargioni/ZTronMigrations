@@ -36,7 +36,7 @@ extension OperationChain {
     ///
     /// - Parameters:
     ///   - name: The model's name.
-    ///   - table: The new table name; `nil` goes back to `<app>_<model>`.
+    ///   - table: The new table name; `nil` or `""` goes back to `<app>_<model>`.
     /// - Returns: A copy with the operation appended.
     public func alterModelTable(_ name: String, to table: String?) -> Self {
         appending(AlterModelTable(name: name, table: table))
@@ -236,6 +236,8 @@ extension OperationChain {
     /// Runs a SQL script. Django: `RunSQL`.
     ///
     /// The script is split into statements and comments are stripped; each statement is executed on its own.
+    /// Several statements with bound values are `runSQL(bound:reverse:state:hints:elidable:)`, the form
+    /// generated migrations use for them.
     ///
     /// - Parameters:
     ///   - sql: One or more statements.
@@ -252,6 +254,9 @@ extension OperationChain {
     }
 
     /// Runs one SQL statement with bound values. Django: `RunSQL` with parameters.
+    ///
+    /// Several statements, or a reverse with bound values, are `runSQL(bound:reverse:state:hints:elidable:)`,
+    /// which generated migrations use for them.
     ///
     /// - Parameters:
     ///   - sql: The statement, with one `?` per value.

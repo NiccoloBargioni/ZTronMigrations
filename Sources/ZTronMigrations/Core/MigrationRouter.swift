@@ -46,9 +46,10 @@ package struct MigrationRouting: Sendable {
     }
 
     // Django: django.db.models.options.Options.swapped
-    /// The model that replaces `model`, when its swappable setting names another one.
+    /// The model that replaces `model`, when its swappable setting names another one. An empty
+    /// setting names none, as in Django.
     package func swapped(_ model: Model) -> String? {
-        guard let setting = model.swappable, let replacement = swappables[setting] else {
+        guard let setting = model.swappable, let replacement = swappables[setting], !replacement.isEmpty else {
             return nil
         }
         let key = resolveRelation(replacement, app: model.appLabel, model: model.name)

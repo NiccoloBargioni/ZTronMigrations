@@ -209,6 +209,17 @@ class ViewOperationsTests: XCTestCase {
         XCTAssertTrue(sameOperations([unrelated], optimized))
     }
 
+    // SQLite drops a view's triggers with it, so a view cannot be dropped together with its deletion
+    // across a trigger on the view: the trigger would be left on a view that never exists.
+    func test_reduce_isBlockedByATriggerOnTheView() {
+        let onView = CreateTrigger(name: "summary_insert", model: "gallery_summary", sql: "CREATE TRIGGER ...")
+        guard case .blocked = create.reduce(onView, app) else {
+            return XCTFail("expected blocked")
+        }
+        let operations: [any MigrationOperation] = [create, onView, DeleteView(name: "gallery_summary")]
+        XCTAssertTrue(sameOperations(operations, MigrationOptimizer.optimize(operations, app)))
+    }
+
     func test_validate_refusesIncompleteViews() {
         XCTAssertNoThrow(try create.validate())
         XCTAssertNoThrow(try DeleteView(name: "v").validate())

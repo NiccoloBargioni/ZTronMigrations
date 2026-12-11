@@ -6,7 +6,7 @@ extension CreateModel {
     /// A `CreateModel` absorbs what a later operation does to its model: the result is one
     /// `CreateModel` of the model as it is after both, or nothing at all when the model is deleted.
     package func reduce(_ operation: any MigrationOperation, _ appLabel: String) -> Reduction {
-        let absorbed = absorbingModelOperation(operation) ?? absorbingOptionOperation(operation) ??
+        let absorbed = absorbingModelOperation(operation, appLabel) ?? absorbingOptionOperation(operation) ??
             absorbingFieldOperation(operation, appLabel) ?? absorbingIndexOperation(operation)
         if let absorbed {
             return .replace(absorbed.map { CreateModel(model: $0) })
@@ -19,15 +19,39 @@ extension CreateModel {
         modelName.lowercased() == nameLower
     }
 
-    // Django: the DeleteModel and RenameModel branches of CreateModel.reduce
-    private func absorbingModelOperation(_ operation: any MigrationOperation) -> [Model]? {
+    // Django: the DeleteModel and RenameModel branches of CreateModel.reduce. The RenameModel branch also
+    // points the model's own references to its old name at the new one (D12), which Django leaves.
+    private func absorbingModelOperation(_ operation: any MigrationOperation, _ appLabel: String) -> [Model]? {
         if let delete = operation as? DeleteModel, isOwn(delete.name) {
             return []
         }
         if let rename = operation as? RenameModel, isOwn(rename.oldName) {
-            return [model.with { $0.name = rename.newName }]
+            return [renamingModel(rename.oldName, to: rename.newName, appLabel)]
         }
         return nil
+    }
+
+    /// The model under its new name, with its own fields and foreign key constraints that name the old
+    /// name, bare or app-qualified, pointed at `"app.NewName"`, as `ProjectState.renameModel` points
+    /// them. `"self"` stays. Django renames the model alone, which leaves such a reference naming a
+    /// model the merged operation no longer creates.
+    private func renamingModel(_ oldName: String, to newName: String, _ appLabel: String) -> Model {
+        let old = ModelKey(appLabel, oldName)
+        let remote = "\(appLabel).\(newName)"
+        return model.with { copy in
+            copy.name = newName
+            for (name, field) in copy.fields.pairs
+            where field.relation.map({ resolveRelation($0.to, app: appLabel, model: newName) }) == old {
+                copy.fields[name] = field.with { $0.relation?.to = remote }
+            }
+            copy.constraints = copy.constraints.map { constraint in
+                guard let foreignKey = constraint.foreignKey,
+                      resolveRelation(foreignKey.to, app: appLabel, model: newName) == old else {
+                    return constraint
+                }
+                return constraint.withForeignKey { $0.to = remote }
+            }
+        }
     }
 
     // Django: the AlterModelOptions, AlterModelTable, AlterModelTableComment,

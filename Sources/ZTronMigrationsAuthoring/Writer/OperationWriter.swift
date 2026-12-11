@@ -147,13 +147,25 @@ package enum OperationWriter {
     }
 
     private static func runSQL(_ operation: RunSQL, _ indent: String) throws -> String {
+        var arguments = try scriptArguments(operation, indent) ?? statementListArguments(operation, indent)
+        if !operation.stateOperations.isEmpty {
+            arguments.append("state: " + (try list(operation.stateOperations, indent)))
+        }
+        arguments += trailing(operation.hints, operation.isElidable)
+        return ".runSQL(\(arguments.joined(separator: ", ")))"
+    }
+
+    /// The SQL and reverse arguments of the forms that take a script or one statement with its
+    /// bindings: `.runSQL("...")`, `.runSQL("...", [5], reverse: "")`. `nil` when the operation needs
+    /// the list form.
+    private static func scriptArguments(_ operation: RunSQL, _ indent: String) throws -> [String]? {
         var arguments = [String]()
         switch operation.sql {
         case .script(let script):
             arguments.append(SwiftSource.string(script, wrappedFor: indent + "    "))
         case .statements(let statements):
             guard statements.count == 1, let statement = statements.first else {
-                throw MigrationError.invalid("Cannot serialize: RunSQL with \(statements.count) statements")
+                return nil
             }
             arguments.append(SwiftSource.string(statement.sql, wrappedFor: indent + "    "))
             arguments.append("[\(try statement.bindings.map(SwiftSource.binding).joined(separator: ", "))]")
@@ -164,13 +176,40 @@ package enum OperationWriter {
         case .script(let script)?:
             arguments.append("reverse: \(SwiftSource.string(script, wrappedFor: indent + "    "))")
         case .statements?:
-            throw MigrationError.invalid("Cannot serialize: RunSQL whose reverse SQL has bindings")
+            return nil
         }
-        if !operation.stateOperations.isEmpty {
-            arguments.append("state: " + (try list(operation.stateOperations, indent)))
+        return arguments
+    }
+
+    /// The SQL and reverse arguments of the list form, Django's list of `(sql, params)` pairs:
+    /// `.runSQL(bound: [("...", [5]), ("...", [])], reverse: [...])`.
+    private static func statementListArguments(_ operation: RunSQL, _ indent: String) throws -> [String] {
+        var arguments = ["bound: " + (try statementList(operation.sql, indent))]
+        if let reverse = operation.reverseSQL {
+            arguments.append("reverse: " + (try statementList(reverse, indent)))
         }
-        arguments += trailing(operation.hints, operation.isElidable)
-        return ".runSQL(\(arguments.joined(separator: ", ")))"
+        return arguments
+    }
+
+    /// An array literal of `(sql, bindings)` pairs, one per line. The empty script is `[]`, which
+    /// the list form reads as `noop`.
+    private static func statementList(_ script: SQLScript, _ indent: String) throws -> String {
+        let statements: [SQLStatement]
+        switch script {
+        case .statements(let list):
+            statements = list
+        case .script(let text):
+            guard text.isEmpty else {
+                throw MigrationError.invalid("Cannot serialize: RunSQL that pairs a script with bound statements")
+            }
+            statements = []
+        }
+        let inner = indent + "    "
+        let pairs = try statements.map { statement in
+            let bindings = try statement.bindings.map(SwiftSource.binding).joined(separator: ", ")
+            return inner + "(" + SwiftSource.string(statement.sql, wrappedFor: inner + "    ") + ", [" + bindings + "])"
+        }
+        return pairs.isEmpty ? "[]" : "[\n" + pairs.joined(separator: ",\n") + "\n" + indent + "]"
     }
 
     private static func code(_ code: MigrationCode) throws -> String {

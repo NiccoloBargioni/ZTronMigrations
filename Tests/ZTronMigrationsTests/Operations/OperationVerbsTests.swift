@@ -223,4 +223,43 @@ class MigrationOptimizerTests: XCTestCase {
         XCTAssertFalse(Reduction.blocked.isOptimizeThrough)
         XCTAssertFalse(Reduction.replace([]).isOptimizeThrough)
     }
+
+    // §2.3: how a typed verb ends.
+    func test_appendingUnless_appendsTheOperationsWithoutAnIssue() {
+        let chain = Operations().deleteModel("A")
+            .appending([DeleteModel(name: "B"), DeleteModel(name: "C")], unless: [])
+        XCTAssertTrue(sameOperations([DeleteModel(name: "A"), DeleteModel(name: "B"), DeleteModel(name: "C")], chain.list))
+    }
+
+    func test_appendingUnless_appendsOneInvalidDeclarationWithoutEvaluatingTheOperations() {
+        var evaluated = false
+        func operations() -> [any MigrationOperation] {
+            evaluated = true
+            return [DeleteModel(name: "B"), DeleteModel(name: "C")]
+        }
+        let migration = Migration("0001").deleteModel("A").appending(operations(), unless: ["first", "second"])
+        XCTAssertFalse(evaluated)
+        XCTAssertTrue(sameOperations([DeleteModel(name: "A"), InvalidDeclaration("first")], migration.operations.list))
+    }
+
+    func test_invalidDeclaration_failsEveryStepAndBlocksTheOptimizer() throws {
+        let invalid = InvalidDeclaration("first")
+        XCTAssertFalse(invalid.reversible)
+        XCTAssertEqual("Invalid declaration: first", invalid.describe())
+        XCTAssertEqual(invalid, InvalidDeclaration("first"))
+        XCTAssertNotEqual(invalid, InvalidDeclaration("second"))
+        XCTAssertTrue(invalid.referencesModel("Gallery", "ztron"))
+        assertThrows("first", try invalid.validate())
+        var state = ProjectState()
+        assertThrows("first", try invalid.stateForwards("ztron", &state))
+        let editor = SchemaEditor(connection: try Connection())
+        assertThrows("first", try invalid.databaseForwards("ztron", editor, from: state, to: state))
+        assertThrows("first", try invalid.databaseBackwards("ztron", editor, from: state, to: state))
+        guard case .blocked = invalid.reduce(DeleteModel(name: "Gallery"), "ztron") else {
+            return XCTFail("an invalid declaration must block")
+        }
+        guard case .blocked = DeleteModel(name: "Gallery").reduce(invalid, "ztron") else {
+            return XCTFail("an invalid declaration must block")
+        }
+    }
 }

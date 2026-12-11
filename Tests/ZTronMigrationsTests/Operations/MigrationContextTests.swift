@@ -128,6 +128,83 @@ class MigrationContextTests: MigrationTestCase {
         XCTAssertEqual([["5", "'x'"], ["6", "'y'"]], try rows("t"))
     }
 
+    // MARK: - Typed accessors (§6.4)
+
+    func test_table_takesTheHistoricalNameOfAModel() throws {
+        XCTAssertEqual("SELECT 1 FROM \"GALLERY\"", tableName(try context().table(Table("GALLERY"))))
+        XCTAssertEqual("SELECT 1 FROM \"GALLERY\"", tableName(try context().table(Table("Gallery"), app: "ztron")))
+        XCTAssertEqual("SELECT 1 FROM \"ztron_tool\"", tableName(try context().table(Table("Tool"))))
+        XCTAssertEqual("SELECT 1 FROM \"guides_step\"", tableName(try context().table(Table("Step"), app: "guides")))
+        XCTAssertEqual("SELECT 1 FROM \"accounts_person\"", tableName(try context().table(Table("Person"), app: "accounts")))
+    }
+
+    func test_column_takesTheHistoricalNameOfAField() throws {
+        let galleries = Table("GALLERY")
+        XCTAssertEqual("\"pos\"", try context().column(galleries, SQLite.Expression<Int>("position")).template)
+        XCTAssertEqual("\"pos\"", try context().column(galleries, galleries[SQLite.Expression<Int>("position")]).template)
+        XCTAssertEqual("\"pos\"", try context().column(galleries, SQLite.Expression<Int>("position"), app: "ztron").template)
+        let rating = try context().column(galleries, SQLite.Expression<Double?>("rating"))
+        XCTAssertEqual("\"rating\"", rating.template)
+        XCTAssertEqual("\"rating\"", try context().column(galleries, galleries[SQLite.Expression<Double?>("rating")]).template)
+        XCTAssertEqual("\"title\"", try context().column(Table("Step"), SQLite.Expression<String>("title"), app: "guides").template)
+    }
+
+    func test_typedAccessors_reportWhatTheyCannotName() {
+        let galleries = Table("GALLERY"), title = SQLite.Expression<String>("name")
+        let alias = "'SELECT * FROM \"GALLERY\" AS \"g\"' does not name a model: a model is named by a plain Table(name), " +
+            "without a database, an alias or a clause."
+        let dotted = "The model name 'ztron.GALLERY' contains '.', which a reference reads as 'app.Model'."
+        let label = "'' is not an app label: a label is not empty and contains no '.'."
+        for (message, table, app) in [(alias, galleries.alias("g"), nil), (dotted, Table("ztron.GALLERY"), nil),
+                                      (label, galleries, "")] as [(String, Table, String?)] {
+            XCTAssertThrowsError(try context().table(table, app: app)) { error in
+                XCTAssertEqual(.invalid(message), error as? MigrationError)
+            }
+            assertThrows(message, try context().column(table, title, app: app))
+            assertThrows(message, try context().column(table, SQLite.Expression<Double?>("rating"), app: app))
+        }
+        assertThrows("No installed app with label 'ztron' has a model named 'Missing'.", try context().table(Table("Missing")))
+
+        let notAField = " does not name a field of model GALLERY: a field is named by its column, SQLite.Expression<V>(name), " +
+            "bare or qualified by 'GALLERY'."
+        XCTAssertThrowsError(try context().column(galleries, title.lowercaseString)) { error in
+            XCTAssertEqual(.invalid("'lower(\"name\")'" + notAField), error as? MigrationError)
+        }
+        assertThrows("'\"TOOL\".\"name\"'" + notAField, try context().column(galleries, Table("TOOL")[title]))
+        assertThrows("'\"TOOL\".\"rating\"'" + notAField,
+                     try context().column(galleries, Table("TOOL")[SQLite.Expression<Double?>("rating")]))
+        XCTAssertThrowsError(try context().column(galleries, SQLite.Expression<Int>("pos"))) { error in
+            guard case .noSuchColumn(let name, _)? = error as? QueryError else {
+                return XCTFail("expected QueryError.noSuchColumn, got \(error)")
+            }
+            XCTAssertEqual("pos", name)
+        }
+        assertThrows("ztron.Gallery.name is declared 'TEXT' (TEXT affinity) and cannot be read as INTEGER " +
+                     "(INTEGER affinity).", try context().column(galleries, SQLite.Expression<Int>("name")))
+    }
+
+    func test_execute_refusesWhatTheConnectionWouldTrapOnOrBindAsNull() throws {
+        struct Point: Binding {}
+        try db.execute("CREATE TABLE t (a INTEGER, b TEXT)")
+        let table = Table("t"), a = SQLite.Expression<Int?>("a"), b = SQLite.Expression<String?>("b")
+        try context().execute(table.insert(a <- 5, b <- "x"))
+        try context().execute(table.insert(a <- 6, b <- nil))
+        XCTAssertEqual([["5", "'x'"], ["6", "NULL"]], try rows("t"))
+
+        let cases: [(any TriggerStatement, String)] = [
+            (Delete("DELETE FROM \"t\" WHERE a = ? OR a = ?", [5]), "2 values expected, 1 passed to: DELETE FROM \"t\" WHERE a = ? OR a = ?"),
+            (Delete("DELETE FROM \"t\" WHERE b IS ?", []), "1 values expected, 0 passed to: DELETE FROM \"t\" WHERE b IS ?"),
+            (Insert("INSERT INTO \"t\" (\"b\") VALUES (?)", [Point()]),
+             "A value of a type SQLite cannot bind was passed to: INSERT INTO \"t\" (\"b\") VALUES (?)")
+        ]
+        for (statement, message) in cases {
+            XCTAssertThrowsError(try context().execute(statement)) { error in
+                XCTAssertEqual(.binding(message), error as? MigrationError)
+            }
+        }
+        XCTAssertEqual([["5", "'x'"], ["6", "NULL"]], try rows("t"))
+    }
+
     func test_affinity_followsSQLitesFiveRules() {
         let expected: [(String, SQLiteAffinity)] = [
             ("INTEGER", .integer), ("bigint", .integer), ("smallint unsigned", .integer), ("varchar(30)", .text),

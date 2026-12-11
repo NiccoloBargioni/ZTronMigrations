@@ -277,6 +277,28 @@ class ViewDatabaseTests: LabelTestCase {
         XCTAssertEqual(["video_names"], try objects("view"))
     }
 
+    // SQLite drops the triggers on a view with it, so the state forgets them, and validate(), which looks
+    // up the model of every trigger of the state (§10, question 14), passes; unapplying recreates them.
+    func test_deleteView_takesTheTriggersOnTheViewAlong() throws {
+        let titles = View("titles"), title = SQLite.Expression<String>("title"), galleries = Table("GALLERY")
+        let migrator = Migrator().app(
+            app,
+            Migration("0001_initial").initial()
+                .createModel(Model("Gallery").table("GALLERY").field("id", .auto()).field("title", Field(String.self)))
+                .createView(titles, as: galleries.select(title), dependsOn: [galleries])
+                .createTrigger("insert_title", on: titles, insteadOf: .insert) { galleries.insert(title <- NEW[title]) },
+            Migration("0002_drop").after("0001_initial").deleteView(titles)
+        )
+        XCTAssertNoThrow(try migrator.validate())
+        _ = try migrator.migrate(db)
+        XCTAssertEqual([], try objects("trigger") + objects("view"))
+        _ = try migrator.migrate(db, app, to: "0001_initial")
+        XCTAssertEqual(["insert_title"], try objects("trigger"))
+        XCTAssertEqual(["titles"], try objects("view"))
+        _ = try migrator.migrate(db, app, to: "zero")
+        XCTAssertEqual([], try objects("trigger") + objects("view"))
+    }
+
     func test_deleteView_needsTheViewInTheState() {
         let delete = DeleteView(name: "missing")
         assertThrows("App 'ztron' has no view named 'missing'.",
@@ -292,5 +314,34 @@ class ViewDatabaseTests: LabelTestCase {
         XCTAssertEqual(["video_names"], try objects("view"))
         _ = try session { try migration.unapply(state, $0) }
         XCTAssertEqual([], try objects("view"))
+    }
+}
+
+/// §6.2: a typed trigger and view migrate, fire and unapply as their String twins do.
+class TypedSchemaObjectDatabaseTests: MigrationTestCase {
+    func test_typedTriggerAndView_migrateFireAndUnapply() throws {
+        let galleries = Table("GALLERY"), title = SQLite.Expression<String>("title")
+        let titles = View("gallery_titles")
+        let migrator = Migrator().app(
+            "ztron",
+            Migration("0001_initial").initial()
+                .createModel(Model("Gallery").table("GALLERY").field("id", .auto()).field("title", Field(String.self))),
+            Migration("0002_objects").after("0001_initial")
+                .createTrigger("forbid_empty_title", on: galleries, .before, .insert, when: NEW[title] == "") {
+                    raise(.abort, "a gallery needs a title")
+                }
+                .createView(titles, as: galleries.select(title), dependsOn: [galleries])
+        )
+        XCTAssertNoThrow(try migrator.validate())
+        _ = try migrator.migrate(db)
+        XCTAssertThrowsError(try db.run(galleries.insert(title <- ""))) { error in
+            XCTAssertTrue("\(error)".contains("a gallery needs a title"), "\(error)")
+        }
+        try db.run(galleries.insert(title <- "Welcome"))
+        XCTAssertEqual(["Welcome"], try db.prepare(titles.select(title)).map { $0[title] })
+
+        _ = try migrator.migrate(db, "ztron", to: "0001_initial")
+        let objects = try db.prepare("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view')").map { $0[0] }
+        XCTAssertTrue(objects.isEmpty, "\(objects)")
     }
 }

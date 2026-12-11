@@ -174,6 +174,13 @@ class AddFieldTests: FieldOperationTestCase {
                                                         field: .float().null().default(5.0))))
     }
 
+    // §2.3: the operation throws the first issue of its field, before the fragment check.
+    func test_addField_throwsTheFirstIssueOfItsField() {
+        let broken = Field.integer().dbDefault(expression: SQLite.Expression<Int>(literal: "?"))
+        let field = broken.with { $0.issues = ["first", "second"] }
+        assertThrows("first", try AddField(modelName: "Pony", name: "pink", field: field).validate())
+    }
+
     func test_addField_validatesItsFragments() {
         XCTAssertNoThrow(try operation.validate())
         let broken = SQLite.Expression<Int>("\"a\" + ? + '?'", [1])
@@ -285,6 +292,11 @@ class AlterFieldTests: FieldOperationTestCase {
         var state = Fixtures.state("app", Fixtures.pony())
         assertThrows("app.pony has no field named 'missing'",
                      try AlterField(modelName: "Pony", name: "missing", field: .integer()).stateForwards("app", &state))
+    }
+
+    func test_alterField_throwsTheFirstIssueOfItsField() {
+        let field = Field.integer().with { $0.issues = ["first", "second"] }
+        assertThrows("first", try AlterField(modelName: "Pony", name: "pink", field: field).validate())
     }
 
     func test_alterField_validatesItsFragments() {

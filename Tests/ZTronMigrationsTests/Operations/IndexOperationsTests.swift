@@ -34,6 +34,26 @@ class AddIndexTests: FieldOperationTestCase {
                      try AddIndex(modelName: "Pony", index: Index("", expressions: weight.absoluteValue)).validate())
     }
 
+    // §2.3: the operation throws the first issue of its index, before Django's checks.
+    func test_addIndex_throwsTheFirstIssueOfItsIndex() {
+        var index = Index("", on: [])
+        index.issues = ["first", "second"]
+        assertThrows("first", try AddIndex(modelName: "Pony", index: index).validate())
+        XCTAssertNotEqual(AddIndex(modelName: "Pony", index: index), AddIndex(modelName: "Pony", index: Index("", on: [])))
+    }
+
+    // §4.y: a typed index's issues reach validate().
+    func test_addIndex_throwsTheIssueOfATypedIndex() {
+        let weight = SQLite.Expression<Int>("weight")
+        assertThrows("'abs(\"weight\")' does not name a field of index 'idx': a field is named by its column, " +
+                        "SQLite.Expression<V>(name), bare. An index on expressions is declared with Index(_:expressions:).",
+                     try AddIndex(modelName: "Pony", index: Index("idx", on: weight.absoluteValue)).validate())
+        assertThrows("The SQL of index 'idx' is the bound value 'abs(weight)', not an expression: a Swift value passed as " +
+                        "SQL is bound, not parsed. Write it with the SQLite.swift DSL.",
+                     try AddIndex(modelName: "Pony", index: Index("idx", expressions: "abs(weight)")).validate())
+        XCTAssertNoThrow(try AddIndex(modelName: "Pony", index: Index("idx", on: weight)).validate())
+    }
+
     func test_addIndex_validatesItsFragments() {
         let broken = SQLite.Expression<Bool>("\"weight\" > ? OR \"pink\" = ?", [1])
         assertThrows(

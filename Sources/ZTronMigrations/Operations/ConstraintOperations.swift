@@ -3,6 +3,9 @@ extension Constraint {
     /// a foreign key that both sides name the same number of columns, because the fork's builder
     /// traps on a mismatch.
     func validate(model: String) throws {
+        if let issue = issues.first {
+            throw MigrationError.badMigration(issue)
+        }
         try OperationFragments.validate(fragments, model: model)
         if let foreignKey, foreignKey.fields.count != foreignKey.toFields.count || foreignKey.fields.isEmpty {
             throw MigrationError.badMigration(

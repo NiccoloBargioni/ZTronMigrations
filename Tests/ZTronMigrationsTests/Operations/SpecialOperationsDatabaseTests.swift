@@ -188,6 +188,37 @@ class RunSQLDatabaseTests: PonyTestCase {
         }
     }
 
+    /// A history whose second migration runs typed statements: the guide's `GALLERY` and one row.
+    private var typedHistory: Migrator {
+        let galleries = Table("GALLERY"), title = SQLite.Expression<String>("title")
+        return Migrator().app(
+            "ztron",
+            Migration("0001_initial").initial()
+                .createModel(Model("Gallery").table("GALLERY").field("id", .auto()).field("title", Field(String.self))),
+            Migration("0002_welcome").after("0001_initial")
+                .runSQL(statements: galleries.insert(title <- "Welcome"), galleries.insert(title <- "it's"),
+                        reverse: [galleries.filter(title == "Welcome" || title == "it's").delete()])
+        )
+    }
+
+    // §6.1: typed statements migrate with their values bound, and their reverse unapplies them.
+    func test_runSQL_runsTypedStatementsAndTheirReverse() throws {
+        _ = try typedHistory.migrate(db)
+        XCTAssertEqual(["'Welcome'", "'it''s'"], try rows("GALLERY", orderBy: "id").map { $0[1] })
+        _ = try typedHistory.migrate(db, "ztron", to: "0001_initial")
+        XCTAssertEqual([], try rows("GALLERY"))
+    }
+
+    // §6.1: sqlmigrate shows typed statements with their values inlined, in both directions.
+    func test_runSQL_collectsTypedStatementsWithTheirValues() throws {
+        let forwards = try typedHistory.sql(db, "ztron", "0002_welcome")
+        XCTAssertTrue(forwards.contains("INSERT INTO \"GALLERY\" (\"title\") VALUES ('Welcome');"), forwards)
+        XCTAssertTrue(forwards.contains("INSERT INTO \"GALLERY\" (\"title\") VALUES ('it''s');"), forwards)
+        let backwards = try typedHistory.sql(db, "ztron", "0002_welcome", backwards: true)
+        XCTAssertTrue(backwards.contains("DELETE FROM \"GALLERY\" WHERE ((\"title\" = 'Welcome') OR (\"title\" = 'it''s'));"),
+                      backwards)
+    }
+
     func test_noop_runsNothingInEitherDirection() throws {
         let operation = RunSQL(sql: .noop, reverseSQL: .noop)
         XCTAssertEqual([], try collect(operation))

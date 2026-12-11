@@ -68,7 +68,8 @@ extension SchemaEditor {
         }
         let existing = existingTableName(table)
         for name in columns {
-            // The fork's statement compiler takes every `?` for a placeholder.
+            // A name with a `?` breaks the editor's rule for schema statements (requireRenderable), so
+            // no statement is built with it, and its tokens decide.
             let renderable = !name.contains("?") && !existing.contains("?")
             let probe = renderable ? Table(existing).renameColumn(column(name), to: column(Self.probeColumn)) : nil
             if let renamed = probe.flatMap(schemaObjects(after:)) {

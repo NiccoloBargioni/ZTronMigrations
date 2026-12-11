@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 import SQLite
 @testable import ZTronMigrations
@@ -5,6 +6,15 @@ import SQLite
 
 private let position = SQLite.Expression<Int>("position")
 private let title = SQLite.Expression<String>("name")
+private let toolTable = Table("TOOL"), toolName = SQLite.Expression<String>("name")
+private let subtitle = SQLite.Expression<String?>("subtitle"), pos = SQLite.Expression<Int>("POS")
+private let galleryTable = Table("GALLERY"), toolColumn = SQLite.Expression<String>("tool")
+private let taken = SQLite.Expression<Date?>("taken")
+
+/// The closures the typed cases name, as a client's code would.
+enum TypedDefaults {
+    static let now: @Sendable () -> Date = { Date(timeIntervalSince1970: 0) }
+}
 
 /// Every case pairs a value with the source that must be written for it. The source is the very
 /// expression that created the value, so a passing test means the written code declares the same thing.
@@ -243,5 +253,110 @@ class SwiftSourceTests: XCTestCase {
                 .option("verbose_name", "thing")
             """, try SwiftSource.model(model))
         XCTAssertEqual("Model(\"Empty\")", try SwiftSource.model(Model("Empty")))
+    }
+
+    // §3.y: a typed field is written as its String twin is.
+    func test_typedFields_areWrittenAsTheirStringTwins() throws {
+        let twins: [(Field, Field, String)] = [
+            (.foreignKey(toolTable, toolName, app: "ztron").onDelete(.cascade),
+             .foreignKey("ztron.TOOL", "name").onDelete(.cascade), ".foreignKey(\"ztron.TOOL\", \"name\").onDelete(.cascade)"),
+            (.oneToOne(toolTable), .oneToOne("TOOL"), ".oneToOne(\"TOOL\")"),
+            (.generated(subtitle.uppercaseString, stored: true),
+             .generated(subtitle.uppercaseString, as: Field(String.self), stored: true).null(),
+             ".generated(SQLite.Expression<Void>(\"upper(\\\"subtitle\\\")\", []), as: Field(String.self), stored: true).null()"),
+            (Field(Date.self).default("TypedDefaults.now", TypedDefaults.now),
+             Field(Date.self).default("TypedDefaults.now") { "1970-01-01T00:00:00.000" },
+             "Field(Date.self).default(\"TypedDefaults.now\", TypedDefaults.now)"),
+            (Field(String.self).collate(.nocase), Field(String.self).collate("NOCASE"), "Field(String.self).collate(\"NOCASE\")"),
+            (Field(Int.self).column(pos), Field(Int.self).column("POS"), "Field(Int.self).column(\"POS\")"),
+            (Field(String.self).references(toolTable, toolName), Field(String.self).references("TOOL", "name"),
+             "Field(String.self).references(\"TOOL\", \"name\")")
+        ]
+        for (typed, string, source) in twins {
+            XCTAssertEqual(source, try SwiftSource.field(typed))
+            XCTAssertEqual(source, try SwiftSource.field(string))
+        }
+    }
+
+    // §3.y and D13: the file written for typed fields imports Foundation, and its text builds the same migration.
+    func test_typedFields_writeAFileThatBuildsTheSameMigration() throws {
+        let typed = Migration("0002_gallery_taken").after("0001_initial")
+            .addField("Gallery", "taken", Field(Date.self).default("TypedDefaults.now", TypedDefaults.now))
+            .addField("Gallery", "tool", .foreignKey(toolTable, toolName, app: "ztron").null())
+        let writer = MigrationWriter(typed.bound(to: "ztron"), extending: "ZTronSchema", includesHeader: false)
+        XCTAssertEqual("""
+            import Foundation
+            import SQLite
+            import ZTronMigrations
+
+            extension ZTronSchema {
+                static let migration0002GalleryTaken = Migration("0002_gallery_taken")
+                    .after("0001_initial")
+                    .addField("Gallery", "taken", Field(Date.self).default("TypedDefaults.now", TypedDefaults.now))
+                    .addField("Gallery", "tool", .foreignKey("ztron.TOOL", "name").null())
+            }
+
+            """, try writer.source())
+        let written = Migration("0002_gallery_taken")
+            .after("0001_initial")
+            .addField("Gallery", "taken", Field(Date.self).default("TypedDefaults.now", TypedDefaults.now))
+            .addField("Gallery", "tool", .foreignKey("ztron.TOOL", "name").null())
+        XCTAssertEqual(written, typed)
+    }
+
+    // §4.y: a typed model is written in the String form, as its twin is.
+    func test_typedModel_isWrittenAsItsStringTwin() throws {
+        let typed = Model(galleryTable)
+            .field(toolName)
+            .field("position", Field(Int.self).column(pos))
+            .field(subtitle)
+            .primaryKey(toolName, position)
+            .index(Index("gallery_tool_idx", on: toolColumn))
+            .unique("gallery_tool_subtitle_uniq", toolName, subtitle)
+            .foreignKey("gallery_tool_fk", [toolName], references: toolTable, app: "ztron", [toolName])
+            .uniqueTogether(toolName, subtitle)
+            .inheriting(Table("BASE"))
+        let string = Model("GALLERY")
+            .table("GALLERY")
+            .field("name", Field(String.self))
+            .field("position", Field(Int.self).column("POS"))
+            .field("subtitle", Field(String.self).null())
+            .primaryKey("name", "position")
+            .index(Index("gallery_tool_idx", on: "tool"))
+            .unique("gallery_tool_subtitle_uniq", "name", "subtitle")
+            .foreignKey("gallery_tool_fk", ["name"], references: "ztron.TOOL", ["name"])
+            .uniqueTogether("name", "subtitle")
+            .inheriting("BASE")
+        XCTAssertEqual(string, typed)
+        XCTAssertEqual(try SwiftSource.model(string), try SwiftSource.model(typed))
+    }
+
+    // §4.y and D13: the file written for a typed model of a Foundation type imports Foundation, and its
+    // text builds the same migration.
+    func test_typedModel_writesAFileThatBuildsTheSameMigration() throws {
+        let typed = Migration("0001_initial").initial().createModel(Model(galleryTable).field(toolName).field(taken))
+        let writer = MigrationWriter(typed.bound(to: "ztron"), extending: "ZTronSchema", includesHeader: false)
+        XCTAssertEqual("""
+            import Foundation
+            import SQLite
+            import ZTronMigrations
+
+            extension ZTronSchema {
+                static let migration0001Initial = Migration("0001_initial")
+                    .initial()
+                    .createModel(Model("GALLERY")
+                        .field("name", Field(String.self))
+                        .field("taken", Field(Date.self).null())
+                        .table("GALLERY"))
+            }
+
+            """, try writer.source())
+        let written = Migration("0001_initial")
+            .initial()
+            .createModel(Model("GALLERY")
+                .field("name", Field(String.self))
+                .field("taken", Field(Date.self).null())
+                .table("GALLERY"))
+        XCTAssertEqual(written, typed)
     }
 }

@@ -129,13 +129,13 @@ extension ProjectState {
 
     /// The error for a model the state does not have. Django raises a bare `KeyError` here; the text is
     /// the one `model(_:_:)` uses for the same condition.
-    static func missingModel(_ appLabel: String, _ modelName: String) -> MigrationError {
+    package static func missingModel(_ appLabel: String, _ modelName: String) -> MigrationError {
         .invalid("No installed app with label '\(appLabel)' has a model named '\(modelName)'.")
     }
 
     // Django: the FieldDoesNotExist raised by django.db.migrations.state.ProjectState.rename_field
     /// The error for a field a model does not have.
-    static func missingField(_ appLabel: String, _ modelName: String, _ name: String) -> MigrationError {
+    package static func missingField(_ appLabel: String, _ modelName: String, _ name: String) -> MigrationError {
         .invalid("\(appLabel).\(modelName) has no field named '\(name)'")
     }
 }

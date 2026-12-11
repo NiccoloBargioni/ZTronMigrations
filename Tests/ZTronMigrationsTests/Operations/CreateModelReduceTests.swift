@@ -44,6 +44,74 @@ class CreateModelReduceTests: ModelOperationTestCase {
         )
     }
 
+    // D12: the model's own references follow the rename, as ProjectState.renameModel points them.
+    func test_createModel_absorbingRenameModel_repointsItsOwnReferencesToTheOldName() {
+        let vertex = Model("Vertex").field("name", .char(255).unique())
+            .field("bare", .foreignKey("Vertex").null())
+            .field("qualified", .foreignKey("migrations.vertex").null())
+            .field("own", .foreignKey("self").null())
+            .field("other", .foreignKey("Tool").null())
+            .field("elsewhere", .foreignKey("guides.Vertex").null())
+            .field("plain", .integer())
+            .foreignKey("vertex_bare_fk", ["name"], references: "Vertex", ["name"])
+            .foreignKey("vertex_qualified_fk", ["name"], references: "migrations.Vertex", ["name"])
+            .foreignKey("vertex_own_fk", ["name"], references: "self", ["name"])
+            .foreignKey("vertex_tool_fk", ["name"], references: "Tool", ["name"])
+            .unique("vertex_name_unique", "name")
+        let node = Model("Node").field("name", .char(255).unique())
+            .field("bare", .foreignKey("migrations.Node").null())
+            .field("qualified", .foreignKey("migrations.Node").null())
+            .field("own", .foreignKey("self").null())
+            .field("other", .foreignKey("Tool").null())
+            .field("elsewhere", .foreignKey("guides.Vertex").null())
+            .field("plain", .integer())
+            .foreignKey("vertex_bare_fk", ["name"], references: "migrations.Node", ["name"])
+            .foreignKey("vertex_qualified_fk", ["name"], references: "migrations.Node", ["name"])
+            .foreignKey("vertex_own_fk", ["name"], references: "self", ["name"])
+            .foreignKey("vertex_tool_fk", ["name"], references: "Tool", ["name"])
+            .unique("vertex_name_unique", "name")
+        assertOptimizesTo([CreateModel(model: vertex), RenameModel(oldName: "Vertex", newName: "Node")],
+                          [CreateModel(model: node)])
+        // In another app a bare name resolves there, so only the references to that app's model move.
+        assertOptimizesTo(
+            [CreateModel(model: vertex), RenameModel(oldName: "Vertex", newName: "Node")],
+            [CreateModel(model: Model("Node").field("name", .char(255).unique())
+                .field("bare", .foreignKey("guides.Node").null())
+                .field("qualified", .foreignKey("migrations.vertex").null())
+                .field("own", .foreignKey("self").null())
+                .field("other", .foreignKey("Tool").null())
+                .field("elsewhere", .foreignKey("guides.Node").null())
+                .field("plain", .integer())
+                .foreignKey("vertex_bare_fk", ["name"], references: "guides.Node", ["name"])
+                .foreignKey("vertex_qualified_fk", ["name"], references: "migrations.Vertex", ["name"])
+                .foreignKey("vertex_own_fk", ["name"], references: "self", ["name"])
+                .foreignKey("vertex_tool_fk", ["name"], references: "Tool", ["name"])
+                .unique("vertex_name_unique", "name"))],
+            app: "guides"
+        )
+    }
+
+    // D12: the merged operation leaves the state the two operations it replaces leave.
+    func test_createModel_absorbingRenameModel_leavesTheStateOfTheTwoOperations() throws {
+        let vertex = Model("Vertex").field("name", .char(255).unique())
+            .field("parent", .foreignKey("Vertex").null())
+            .field("root", .foreignKey("self").null())
+            .foreignKey("vertex_parent_fk", ["name"], references: "migrations.Vertex", ["name"])
+        var optimizer = MigrationOptimizer()
+        let merged = optimizer.optimize([CreateModel(model: vertex), RenameModel(oldName: "Vertex", newName: "Node")],
+                                        "migrations")
+        var separate = ProjectState()
+        try CreateModel(model: vertex).stateForwards("migrations", &separate)
+        try RenameModel(oldName: "Vertex", newName: "Node").stateForwards("migrations", &separate)
+        var together = ProjectState()
+        for operation in merged {
+            try operation.stateForwards("migrations", &together)
+        }
+        XCTAssertEqual(together.models[ModelKey("migrations", "node")], separate.models[ModelKey("migrations", "node")])
+        XCTAssertEqual(together.models[ModelKey("migrations", "node")]?.fields["parent"]?.relation?.to, "migrations.Node")
+        XCTAssertEqual(together.models[ModelKey("migrations", "node")]?.fields["root"]?.relation?.to, "self")
+    }
+
     // Django: test_rename_model_self
     func test_renameModel_absorbsALaterRenameOfTheSameModel() {
         assertOptimizesTo(
